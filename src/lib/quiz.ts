@@ -32,7 +32,7 @@ export function aovErrorForGuess(guessMm: number, answerMm: number) {
   );
 }
 
-interface VoteRankingEntry {
+interface VoteRankingSortable {
   personId: string;
   studentId: string;
   name: string;
@@ -40,7 +40,7 @@ interface VoteRankingEntry {
   photoId: string;
 }
 
-interface QuizRankingEntry {
+interface QuizRankingSortable {
   personId: string;
   studentId: string;
   name: string;
@@ -104,11 +104,11 @@ export function buildAwards(
   return awards;
 }
 
-export function sortVoteRanking(entries: VoteRankingEntry[]) {
+export function sortVoteRanking<T extends VoteRankingSortable>(entries: T[]) {
   return [...entries].sort((a, b) => b.votes - a.votes || a.name.localeCompare(b.name));
 }
 
-export function sortQuizRanking(entries: QuizRankingEntry[]) {
+export function sortQuizRanking<T extends QuizRankingSortable>(entries: T[]) {
   return [...entries].sort((a, b) => {
     if (a.totalError !== b.totalError) {
       return a.totalError - b.totalError;

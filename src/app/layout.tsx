@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { Analytics } from "@vercel/analytics/next";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 
 import { SiteNav } from "@/components/site-nav";
 
@@ -19,6 +21,8 @@ export default function RootLayout({
       <body className="min-h-full bg-[#050505] text-white">
         <SiteNav />
         <main className="flex-1">{children}</main>
+        <Analytics />
+        <SpeedInsights />
       </body>
     </html>
   );
