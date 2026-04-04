@@ -121,6 +121,7 @@ export interface ResultsView {
   published: boolean;
   currentPhase: EventPhase;
   outing: OutingSummary | null;
+  phaseLabel: string;
   awards: AwardSlotResult[];
   issues: string[];
 }

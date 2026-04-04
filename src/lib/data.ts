@@ -346,6 +346,7 @@ function mockResults(issues = defaultIssues()): ResultsView {
     published: false,
     currentPhase: "results",
     outing: mockOuting,
+    phaseLabel: PHASE_LABELS.results,
     awards: [
       {
         slot: "vote-1",
@@ -841,6 +842,7 @@ export async function getResultsView(): Promise<ResultsView> {
       published: Boolean(published && outingSummary.resolvedPhase === "results"),
       currentPhase: outingSummary.resolvedPhase,
       outing: outingSummary,
+      phaseLabel: PHASE_LABELS[outingSummary.resolvedPhase],
       awards:
         published && outingSummary.resolvedPhase === "results"
           ? published.payload.awards
