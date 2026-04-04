@@ -100,6 +100,22 @@ export async function createPublicImageBuffer(
   mimeType: string,
 ): Promise<{ data: Buffer; contentType: string }> {
   if (isJpegMime(mimeType)) {
+    const metadata = await sharp(buffer).metadata();
+    if (metadata.orientation && metadata.orientation !== 1) {
+      const converted = await sharp(buffer)
+        .rotate()
+        .jpeg({
+          quality: 100,
+          chromaSubsampling: "4:4:4",
+        })
+        .toBuffer();
+
+      return {
+        data: converted,
+        contentType: "image/jpeg",
+      };
+    }
+
     return {
       data: stripJpegMetadata(buffer),
       contentType: "image/jpeg",

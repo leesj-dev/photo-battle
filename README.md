@@ -14,7 +14,7 @@
 - `TypeScript`
 - `Tailwind CSS v4`
 - `motion/react`
-- `Supabase Postgres + Storage`
+- `Postgres + Cloudflare R2`
 - `Drizzle ORM`
 
 ## Local Setup
@@ -35,11 +35,13 @@ cp .env.example .env.local
 
 ```bash
 DATABASE_URL=
-NEXT_PUBLIC_SUPABASE_URL=
-NEXT_PUBLIC_SUPABASE_ANON_KEY=
-SUPABASE_SERVICE_ROLE_KEY=
-SUPABASE_UPLOAD_BUCKET=photo-originals
-SUPABASE_PUBLIC_BUCKET=photo-public
+R2_ACCOUNT_ID=
+R2_ACCESS_KEY_ID=
+R2_SECRET_ACCESS_KEY=
+# Optional override. Defaults to https://<R2_ACCOUNT_ID>.r2.cloudflarestorage.com
+# R2_ENDPOINT=
+R2_UPLOAD_BUCKET=photo-originals
+R2_PUBLIC_BUCKET=photo-public
 ADMIN_PASSWORD=
 APP_SECRET=
 ```
@@ -58,7 +60,8 @@ npm run dev
 
 ## Important Notes
 
-- 업로드는 브라우저가 Supabase signed upload URL로 직접 수행합니다.
+- 업로드는 브라우저가 Cloudflare R2 presigned URL로 직접 수행합니다.
+- 업로드 버킷은 앱 origin에 대해 `PUT` 요청을 허용하도록 R2 CORS 설정이 필요합니다.
 - 공개본은 `/api/media/[publicToken]`로만 노출됩니다.
 - JPEG 제출본은 메타데이터 세그먼트 제거 방식으로 익명화합니다.
 - HEIC 제출본은 공개 단계에서 고화질 JPEG로 변환합니다.

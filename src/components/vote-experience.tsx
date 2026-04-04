@@ -2,41 +2,288 @@
 
 "use client";
 
-import { AnimatePresence, motion } from "motion/react";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import {
   focalMmFromMultiplier,
   multiplierFromFocalMm,
-  PHONE_BASE_FOCAL_MM,
 } from "@/lib/quiz";
-import type { VoteView } from "@/lib/types";
+import {
+  getIdentityError,
+  normalizeIdentityFields,
+  normalizeStudentIdInput,
+} from "@/lib/identity-validation";
+import type { PublicPhoto, VoteView } from "@/lib/types";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+
+function shouldHandleVoteNavigationKey(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) {
+    return true;
+  }
+
+  return !target.closest(
+    [
+      "input",
+      "textarea",
+      "select",
+      "[contenteditable='true']",
+      "[role='listbox']",
+      "[role='dialog']",
+      "[data-slot='select-trigger']",
+      "[data-slot='select-content']",
+      "[data-slot='popover-content']",
+    ].join(", "),
+  );
+}
 
 export function VoteExperience({ view }: { view: VoteView }) {
   const [studentId, setStudentId] = useState("");
   const [name, setName] = useState("");
+  const [confirmedIdentity, setConfirmedIdentity] = useState<{
+    studentId: string;
+    name: string;
+  } | null>(null);
+  const [ballotPhotos, setBallotPhotos] = useState<PublicPhoto[]>([]);
+  const [ballotMessage, setBallotMessage] = useState<string | null>(null);
+  const [isLoadingBallot, setIsLoadingBallot] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [activeQuizIndex, setActiveQuizIndex] = useState(0);
   const [selectedPhotoIds, setSelectedPhotoIds] = useState<string[]>([]);
   const [answers, setAnswers] = useState<
     Record<string, { mm: string; multiplier: number }>
   >({});
   const [message, setMessage] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const activeIndexRef = useRef(0);
+  const normalizedIdentity = useMemo(
+    () => normalizeIdentityFields(studentId, name),
+    [name, studentId],
+  );
+  const strictIdentityError = useMemo(
+    () => getIdentityError(normalizedIdentity.studentId, normalizedIdentity.name),
+    [normalizedIdentity.name, normalizedIdentity.studentId],
+  );
+  const identityError = studentId || name ? strictIdentityError : null;
 
-  const activePhoto = view.photos[activeIndex] ?? view.photos[0];
+  const identityReady = strictIdentityError === null;
+  const identityConfirmed =
+    confirmedIdentity?.studentId === normalizedIdentity.studentId &&
+    confirmedIdentity?.name === normalizedIdentity.name;
+  const visiblePhotos = identityConfirmed ? ballotPhotos : [];
+  const activePhoto = visiblePhotos[activeIndex] ?? visiblePhotos[0] ?? null;
+  const quizPhotoMap = useMemo(
+    () => new Map(view.photos.map((photo) => [photo.id, photo])),
+    [view.photos],
+  );
+  const activeQuestion =
+    view.quizQuestions[activeQuizIndex] ?? view.quizQuestions[0] ?? null;
+  const activeQuizPhoto = activeQuestion
+    ? quizPhotoMap.get(activeQuestion.photoId) ?? null
+    : null;
+  const selectedSet = useMemo(() => new Set(selectedPhotoIds), [selectedPhotoIds]);
+  const answeredQuizCount = useMemo(
+    () =>
+      view.quizQuestions.filter((question) => {
+        const mm = Number(answers[question.id]?.mm);
+        return Number.isFinite(mm) && mm > 0;
+      }).length,
+    [answers, view.quizQuestions],
+  );
 
   const ready =
     view.configured &&
     view.isOpen &&
-    studentId.trim() &&
-    name.trim() &&
+    identityConfirmed &&
+    visiblePhotos.length >= 3 &&
     selectedPhotoIds.length === 3 &&
     view.quizQuestions.every((question) => {
       const mm = Number(answers[question.id]?.mm);
       return Number.isFinite(mm) && mm > 0;
     });
 
-  const selectedSet = useMemo(() => new Set(selectedPhotoIds), [selectedPhotoIds]);
+  useEffect(() => {
+    if (!confirmedIdentity) {
+      setBallotPhotos([]);
+      setBallotMessage(null);
+      setSelectedPhotoIds([]);
+      setActiveIndex(0);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        setIsLoadingBallot(true);
+        setBallotMessage(null);
+        setMessage(null);
+
+        const response = await fetch("/api/vote/ballot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            studentId: confirmedIdentity.studentId,
+            name: confirmedIdentity.name,
+          }),
+          signal: controller.signal,
+        });
+        const data = (await response.json()) as {
+          error?: string;
+          photos?: PublicPhoto[];
+        };
+
+        if (!response.ok) {
+          throw new Error(data.error ?? "투표 후보를 불러오지 못했습니다.");
+        }
+
+        const nextPhotos = data.photos ?? [];
+        setBallotPhotos(nextPhotos);
+        setSelectedPhotoIds((current) =>
+          current.filter((photoId) => nextPhotos.some((photo) => photo.id === photoId)),
+        );
+        setActiveIndex((current) =>
+          nextPhotos.length === 0 ? 0 : Math.min(current, nextPhotos.length - 1),
+        );
+
+        if (nextPhotos.length < 3) {
+          setBallotMessage(
+            "본인 제출 사진을 제외한 뒤 남은 후보가 3장 미만이라 현재 투표를 진행할 수 없습니다.",
+          );
+          return;
+        }
+      } catch (error) {
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        setBallotPhotos([]);
+        setSelectedPhotoIds([]);
+        setActiveIndex(0);
+        setBallotMessage(
+          error instanceof Error
+            ? error.message
+            : "투표 후보를 불러오는 중 오류가 발생했습니다.",
+        );
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsLoadingBallot(false);
+        }
+      }
+    }, 250);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [confirmedIdentity]);
+
+  useEffect(() => {
+    if (!confirmedIdentity) {
+      return;
+    }
+
+    if (
+      confirmedIdentity.studentId !== normalizedIdentity.studentId ||
+      confirmedIdentity.name !== normalizedIdentity.name
+    ) {
+      setConfirmedIdentity(null);
+      setBallotPhotos([]);
+      setBallotMessage("입력 내용이 변경되었습니다. 완료를 다시 눌러 주세요.");
+      setSelectedPhotoIds([]);
+      setActiveIndex(0);
+      setMessage(null);
+    }
+  }, [confirmedIdentity, normalizedIdentity.name, normalizedIdentity.studentId]);
+
+  useEffect(() => {
+    activeIndexRef.current = activeIndex;
+  }, [activeIndex]);
+
+  useEffect(() => {
+    setActiveQuizIndex((current) => {
+      if (view.quizQuestions.length === 0) {
+        return 0;
+      }
+
+      return Math.min(current, view.quizQuestions.length - 1);
+    });
+  }, [view.quizQuestions.length]);
+
+  useEffect(() => {
+    function handleWindowKeyDown(event: KeyboardEvent) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+        return;
+      }
+
+      if (!shouldHandleVoteNavigationKey(event.target) || visiblePhotos.length <= 1) {
+        return;
+      }
+
+      const direction =
+        event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+      if (direction === 0) {
+        return;
+      }
+
+      const nextIndex = activeIndexRef.current + direction;
+      if (nextIndex < 0 || nextIndex >= visiblePhotos.length) {
+        return;
+      }
+
+      event.preventDefault();
+      activeIndexRef.current = nextIndex;
+      setActiveIndex(nextIndex);
+
+      const nextItem = stripRef.current?.children.item(nextIndex);
+      if (nextItem instanceof HTMLElement) {
+        nextItem.scrollIntoView({
+          behavior: "smooth",
+          block: "nearest",
+          inline: "center",
+        });
+      }
+    }
+
+    window.addEventListener("keydown", handleWindowKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleWindowKeyDown);
+    };
+  }, [visiblePhotos.length]);
+
+  function focusPhoto(index: number) {
+    setActiveIndex(index);
+    const nextItem = stripRef.current?.children.item(index);
+    if (nextItem instanceof HTMLElement) {
+      nextItem.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+        inline: "center",
+      });
+    }
+  }
+
+  function moveActive(direction: -1 | 1) {
+    const next = activeIndex + direction;
+    if (next < 0 || next >= visiblePhotos.length) {
+      return;
+    }
+
+    focusPhoto(next);
+  }
+
+  function focusQuizQuestion(index: number) {
+    setActiveQuizIndex(index);
+  }
+
+  function moveActiveQuiz(direction: -1 | 1) {
+    const next = activeQuizIndex + direction;
+    if (next < 0 || next >= view.quizQuestions.length) {
+      return;
+    }
+
+    focusQuizQuestion(next);
+  }
 
   function togglePhoto(photoId: string) {
     setSelectedPhotoIds((current) => {
@@ -53,6 +300,11 @@ export function VoteExperience({ view }: { view: VoteView }) {
   }
 
   function submit() {
+    if (!identityReady) {
+      setMessage(strictIdentityError);
+      return;
+    }
+
     startTransition(async () => {
       try {
         setMessage(null);
@@ -60,8 +312,8 @@ export function VoteExperience({ view }: { view: VoteView }) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            studentId,
-            name,
+            studentId: normalizedIdentity.studentId,
+            name: normalizedIdentity.name,
             selectedPhotoIds,
             quizAnswersInput: view.quizQuestions.map((question) => ({
               questionId: question.id,
@@ -75,9 +327,13 @@ export function VoteExperience({ view }: { view: VoteView }) {
           throw new Error(data.error ?? "제출에 실패했습니다.");
         }
 
-        setMessage("투표와 퀴즈 제출이 완료되었습니다. 이 phase에서는 재수정할 수 없습니다.");
+        setMessage(
+          "투표와 퀴즈 제출이 완료되었습니다. 수정할 수 없습니다.",
+        );
       } catch (error) {
-        setMessage(error instanceof Error ? error.message : "제출 중 오류가 발생했습니다.");
+        setMessage(
+          error instanceof Error ? error.message : "제출 중 오류가 발생했습니다.",
+        );
       }
     });
   }
@@ -108,7 +364,10 @@ export function VoteExperience({ view }: { view: VoteView }) {
   function stepMultiplier(questionId: string, direction: -1 | 1) {
     setAnswers((current) => {
       const base = current[questionId]?.multiplier ?? 1;
-      const nextMultiplier = Math.max(0.1, Number((base + direction * 0.1).toFixed(2)));
+      const nextMultiplier = Math.max(
+        0.1,
+        Number((base + direction * 0.1).toFixed(2)),
+      );
       return {
         ...current,
         [questionId]: {
@@ -119,169 +378,415 @@ export function VoteExperience({ view }: { view: VoteView }) {
     });
   }
 
+  function confirmIdentity() {
+    if (!identityReady) {
+      setBallotMessage(strictIdentityError);
+      setMessage(null);
+      return;
+    }
+
+    setConfirmedIdentity({
+      studentId: normalizedIdentity.studentId,
+      name: normalizedIdentity.name,
+    });
+    setBallotMessage(null);
+    setMessage(null);
+  }
+
   return (
     <div className="grid gap-10">
-      <section className="grid gap-8 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,0.7fr)]">
-        <div className="overflow-hidden rounded-[34px] border border-white/10 bg-black shadow-[0_30px_120px_rgba(0,0,0,0.38)]">
-          <div className="relative aspect-[16/10] overflow-hidden">
-            <AnimatePresence mode="wait">
-              <motion.img
-                key={activePhoto.id}
-                src={activePhoto.imageSrc}
-                alt={activePhoto.title}
-                className="absolute inset-0 h-full w-full object-cover"
-                initial={{ opacity: 0.2, scale: 1.04 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0.2, scale: 0.98 }}
-                transition={{ duration: 0.45 }}
-              />
-            </AnimatePresence>
-            <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(0,0,0,0.08),rgba(0,0,0,0.62))]" />
-            <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-6 px-6 py-6 sm:px-8">
-              <div>
-                <p className="text-xs uppercase tracking-[0.28em] text-white/46">
-                  {activePhoto.focalLabel}
-                </p>
-                <p className="mt-2 text-2xl font-semibold text-white">{activePhoto.title}</p>
-                <p className="mt-2 max-w-lg text-sm leading-6 text-white/64">
-                  {activePhoto.statement}
-                </p>
-              </div>
-              <button
-                type="button"
-                className={`rounded-full border px-4 py-2 text-sm transition ${
-                  selectedSet.has(activePhoto.id)
-                    ? "border-[#efe2c7] bg-[#efe2c7] text-black"
-                    : "border-white/15 bg-white/8 text-white"
-                }`}
-                onClick={() => togglePhoto(activePhoto.id)}
-              >
-                {selectedSet.has(activePhoto.id) ? "선택됨" : "이 사진 선택"}
-              </button>
-            </div>
-          </div>
-          <div className="grid gap-3 border-t border-white/8 px-4 py-4 sm:grid-cols-3 sm:px-6">
-            {view.photos.map((photo, index) => (
-              <button
-                key={photo.id}
-                type="button"
-                onClick={() => setActiveIndex(index)}
-                className={`flex items-center gap-3 rounded-[18px] border px-3 py-3 text-left transition ${
-                  index === activeIndex
-                    ? "border-white/30 bg-white/10"
-                    : "border-white/8 bg-white/[0.03] hover:bg-white/[0.06]"
-                }`}
-              >
-                <img src={photo.imageSrc} alt={photo.title} className="h-14 w-14 rounded-xl object-cover" />
-                <span className="text-sm text-white/68">{photo.title}</span>
-              </button>
-            ))}
+      <section className="border border-white/10 bg-white/3 p-6 sm:p-8">
+        <div className="flex flex-col gap-3 border-b border-white/10 pb-6">
+          <div>
+            <h2 className="text-3xl font-semibold text-white">1. 학번/이름</h2>
+            <p className="mt-2 text-sm text-white/64">
+              학번과 이름을 입력한 뒤 완료를 누르면 본인 제출 사진이 자동으로 제외됩니다.
+            </p>
           </div>
         </div>
 
-        <aside className="grid gap-6">
-          <section className="rounded-[28px] border border-white/10 bg-white/[0.03] p-6">
-            <p className="eyebrow">Voting</p>
-            <h2 className="mt-3 text-2xl font-semibold text-white">사진 3개 고르기</h2>
-            <p className="mt-3 text-sm leading-6 text-white/62">
-              총 3장의 사진만 선택할 수 있습니다. 선택한 사진은 오른쪽 버튼과 하단 썸네일에서 언제든 확인됩니다.
-            </p>
-            <div className="mt-5 flex flex-wrap gap-2">
-              {selectedPhotoIds.length === 0 ? (
-                <span className="text-sm text-white/45">아직 선택된 사진이 없습니다.</span>
-              ) : (
-                selectedPhotoIds.map((photoId) => (
-                  <span key={photoId} className="rounded-full border border-white/10 bg-white/8 px-3 py-1.5 text-sm text-white/78">
-                    {photoId.slice(0, 8)}
-                  </span>
-                ))
-              )}
-            </div>
-          </section>
+        <div className="mt-8 grid gap-4 md:max-w-3xs">
+          <Input
+            value={studentId}
+            onChange={(event) =>
+              setStudentId(normalizeStudentIdInput(event.target.value))
+            }
+            placeholder="학번"
+            inputMode="numeric"
+            maxLength={8}
+          />
+          <Input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="이름"
+          />
+        </div>
+        {identityError ? (
+          <p className="mt-4 text-sm text-amber-200/72">{identityError}</p>
+        ) : null}
 
-          <section className="rounded-[28px] border border-white/10 bg-white/[0.03] p-6">
-            <p className="eyebrow">Identity</p>
-            <div className="mt-4 grid gap-4">
-              <input className="field" value={studentId} onChange={(e) => setStudentId(e.target.value)} placeholder="학번" />
-              <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="이름" />
-            </div>
-          </section>
-        </aside>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={!identityReady || isLoadingBallot}
+            onClick={confirmIdentity}
+          >
+            {isLoadingBallot ? "후보 불러오는 중..." : "완료"}
+          </Button>
+          {identityConfirmed ? (
+            <p className="text-sm text-white/64">입력이 확인되었습니다.</p>
+          ) : null}
+        </div>
+
+        {ballotMessage ? (
+          <p className="mt-4 text-sm text-white/64">{ballotMessage}</p>
+        ) : null}
       </section>
 
-      <section className="rounded-[32px] border border-white/10 bg-white/[0.03] p-6 sm:p-8">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="eyebrow">Focal Quiz</p>
-            <h2 className="mt-3 text-3xl font-semibold text-white">3문항 숫자 입력</h2>
+      <section className="border border-white/10 bg-white/3 p-6 sm:p-8">
+        <div className="flex flex-col gap-3 border-b border-white/10 pb-6">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+            <div>
+              <h2 className="text-3xl font-semibold text-white">2. 투표</h2>
+              <p className="mt-2 text-sm text-white/64">
+                본인 사진을 제외한 후보 중 가장 잘 찍은 사진 3장을 선택하세요.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-sm text-white/68">
+              <span>선택 완료 {selectedPhotoIds.length} / 3</span>
+            </div>
           </div>
-          <p className="max-w-md text-sm leading-6 text-white/58">
-            입력 단위는 풀프레임 환산 초점거리(mm) 또는 휴대폰 24mm 기준 배율(x)입니다. 채점은 mm 절대차가 아니라 화각 차이로 계산됩니다.
-          </p>
         </div>
-        <div className="mt-8 grid gap-4 lg:grid-cols-3">
-          {view.quizQuestions.map((question) => (
-            <label key={question.id} className="grid gap-3 rounded-[24px] border border-white/10 bg-black/30 p-5">
-              <span className="text-sm font-medium text-white">{question.prompt}</span>
-              <div className="grid gap-3">
-                <div className="grid gap-2">
-                  <span className="text-xs uppercase tracking-[0.2em] text-white/42">
-                    Focal Length
-                  </span>
-                  <div className="relative">
-                    <input
-                      className="field pr-16"
-                      inputMode="decimal"
-                      step="0.1"
-                      placeholder="예: 35"
-                      value={answers[question.id]?.mm ?? ""}
-                      onChange={(event) => setMm(question.id, event.target.value)}
+
+        <article className="mt-6 overflow-hidden rounded-b-4xl border border-white/10 bg-white/3">
+          <div className="grid gap-0">
+            <div className="bg-black">
+              {activePhoto ? (
+                <>
+                  <div className="flex h-120 items-center justify-center bg-[#767676] py-2 sm:h-160 sm:py-3">
+                    <img
+                      src={activePhoto.imageSrc}
+                      alt={activePhoto.title}
+                      className="h-full w-auto max-w-full object-contain"
                     />
-                    <span className="absolute top-1/2 right-4 -translate-y-1/2 text-sm text-white/42">
-                      mm
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/8 px-4 py-4 text-sm text-white/62 sm:px-6">
+                    <span>
+                      사진 {activeIndex + 1} / {visiblePhotos.length}
                     </span>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className={`rounded-full ${activePhoto && selectedSet.has(activePhoto.id)
+                            ? "border-[#efe2c7] bg-[#efe2c7] text-black hover:bg-[#efe2c7]"
+                            : "border-white/15 bg-white/8 text-white hover:bg-white/12"
+                          }`}
+                        onClick={() => togglePhoto(activePhoto.id)}
+                      >
+                        {selectedSet.has(activePhoto.id) ? "선택됨" : "현재 사진 선택"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="rounded-full text-white/72 hover:text-white"
+                        onClick={() => moveActive(-1)}
+                        disabled={visiblePhotos.length === 0 || activeIndex === 0}
+                      >
+                        ←
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="rounded-full text-white/72 hover:text-white"
+                        onClick={() => moveActive(1)}
+                        disabled={
+                          visiblePhotos.length === 0 ||
+                          activeIndex === visiblePhotos.length - 1
+                        }
+                      >
+                        →
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="flex h-120 items-center justify-center px-6 text-center text-sm text-white/52 sm:h-160">
+                  학번과 이름을 입력하고 완료를 누르면 투표 후보가 여기에 표시됩니다.
+                </div>
+              )}
+            </div>
+          </div>
+
+          {visiblePhotos.length > 0 ? (
+            <div className="border-t border-white/8 px-4 py-4 sm:px-6">
+              <div
+                ref={stripRef}
+                className="flex min-w-0 gap-3 overflow-x-auto scroll-smooth"
+              >
+                {visiblePhotos.map((photo, index) => {
+                  const isActive = index === activeIndex;
+                  const isSelected = selectedSet.has(photo.id);
+
+                  return (
+                    <button
+                      key={photo.id}
+                      type="button"
+                      onClick={() => focusPhoto(index)}
+                      className={`relative shrink-0 overflow-hidden rounded-[1.4rem] border text-left transition ${isActive
+                          ? "border-white/40"
+                          : isSelected
+                            ? "border-[#efe2c7]/70"
+                            : "border-white/10"
+                        }`}
+                    >
+                      <img
+                        src={photo.imageSrc}
+                        alt={photo.title}
+                        className="h-28 w-40 object-cover sm:h-32 sm:w-48"
+                      />
+                      {isSelected ? (
+                        <div className="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/90 to-transparent px-3 py-2">
+                          <p className="text-sm font-medium text-[#efe2c7]">
+                            선택됨
+                          </p>
+                        </div>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+        </article>
+
+        <div className="mt-5 flex flex-wrap gap-2 text-sm text-white/62">
+          {selectedPhotoIds.length > 0 ? (
+            selectedPhotoIds.map((photoId) => {
+              const index = visiblePhotos.findIndex((photo) => photo.id === photoId);
+              return (
+                <Button
+                  key={photoId}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="border-[#efe2c7]/70 text-[#efe2c7] hover:bg-[#efe2c7]/10"
+                  onClick={() => focusPhoto(Math.max(index, 0))}
+                >
+                  사진 {index + 1}
+                </Button>
+              );
+            })
+          ) : (
+            <p>아직 선택한 사진이 없습니다.</p>
+          )}
+        </div>
+      </section>
+
+      <section className="border border-white/10 bg-white/3 p-6 sm:p-8">
+        <div className="flex flex-col gap-3 border-b border-white/10 pb-6">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+            <div>
+              <h2 className="text-3xl font-semibold text-white">3. 퀴즈</h2>
+              <p className="mt-2 text-sm text-white/64">
+                초점거리(mm) 또는 휴대폰 카메라 기준 배율(1배율: 24mm) 중 편한 방식으로 입력하세요.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-sm text-white/68">
+              <span>입력 완료 {answeredQuizCount} / {view.quizQuestions.length}</span>
+            </div>
+          </div>
+        </div>
+
+        <article className="mt-6 overflow-hidden rounded-b-4xl border border-white/10 bg-white/3">
+          {activeQuestion ? (
+            <>
+              <div className="bg-black">
+                {activeQuizPhoto ? (
+                  <div className="flex h-120 items-center justify-center bg-[#767676] py-2 sm:h-160 sm:py-3">
+                    <img
+                      src={activeQuizPhoto.imageSrc}
+                      alt={`퀴즈 ${activeQuestion.order}`}
+                      className="h-full w-auto max-w-full object-contain"
+                    />
+                  </div>
+                ) : (
+                  <div className="flex h-120 items-center justify-center px-6 text-center text-sm text-white/52 sm:h-160">
+                    이 문항에 연결된 사진을 찾을 수 없습니다.
+                  </div>
+                )}
+              </div>
+
+              <div className="border-t border-white/8 px-5 py-5 sm:px-6 sm:py-6">
+                <div className="flex flex-col gap-4 border-b border-white/8 pb-5 sm:flex-row sm:items-end sm:justify-between">
+                  <h3 className="text-2xl font-semibold text-white">
+                    위 사진의 화각은?
+                  </h3>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="rounded-full text-white/72 hover:text-white"
+                      onClick={() => moveActiveQuiz(-1)}
+                      disabled={activeQuizIndex === 0}
+                    >
+                      ←
+                    </Button>
+                    <span className="min-w-20 text-center text-sm text-white/62">
+                      {activeQuizIndex + 1} / {view.quizQuestions.length}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="rounded-full text-white/72 hover:text-white"
+                      onClick={() => moveActiveQuiz(1)}
+                      disabled={activeQuizIndex === view.quizQuestions.length - 1}
+                    >
+                      →
+                    </Button>
                   </div>
                 </div>
-                <div className="grid gap-2">
-                  <span className="text-xs uppercase tracking-[0.2em] text-white/42">
-                    Phone Zoom (24mm = 1.00x)
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      className="flex h-12 w-12 items-center justify-center rounded-full border border-white/10 bg-white/6 text-lg text-white transition hover:bg-white/12"
-                      onClick={() => stepMultiplier(question.id, -1)}
-                    >
-                      -
-                    </button>
-                    <div className="field flex-1 text-center">
-                      {(answers[question.id]?.multiplier ?? 1).toFixed(2)}x
+
+                <div className="mt-5 flex flex-row items-end gap-12">
+                  <label className="grid w-30 shrink-0 gap-2">
+                    <span className="text-xs uppercase tracking-widest text-white/80">
+                      초점거리
+                    </span>
+                    <div className="relative">
+                      <Input
+                        className="pr-16"
+                        inputMode="decimal"
+                        step="0.1"
+                        placeholder="예: 35"
+                        value={answers[activeQuestion.id]?.mm ?? ""}
+                        onChange={(event) =>
+                          setMm(activeQuestion.id, event.target.value)
+                        }
+                      />
+                      <span className="absolute top-1/2 right-4 -translate-y-1/2 text-sm text-white/80">
+                        mm
+                      </span>
                     </div>
-                    <button
-                      type="button"
-                      className="flex h-12 w-12 items-center justify-center rounded-full border border-white/10 bg-white/6 text-lg text-white transition hover:bg-white/12"
-                      onClick={() => stepMultiplier(question.id, 1)}
-                    >
-                      +
-                    </button>
+                  </label>
+
+                  <div className="grid w-48 shrink-0 gap-2">
+                    <span className="text-xs uppercase tracking-widest text-white/80">
+                      배율
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        className="rounded-2xl text-lg"
+                        onClick={() => stepMultiplier(activeQuestion.id, -1)}
+                      >
+                        -
+                      </Button>
+                      <div className="flex h-12 flex-1 items-center justify-center rounded-[1.2rem] border border-white/10 bg-white/4 px-4 text-center text-sm text-white">
+                        {(answers[activeQuestion.id]?.multiplier ?? 1).toFixed(2)}x
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        className="rounded-2xl text-lg"
+                        onClick={() => stepMultiplier(activeQuestion.id, 1)}
+                      >
+                        +
+                      </Button>
+                    </div>
                   </div>
-                  <p className="text-xs text-white/42">
-                    0.1x 단위 증감 · 기준 화각 {PHONE_BASE_FOCAL_MM}mm
-                  </p>
                 </div>
               </div>
-            </label>
-          ))}
+            </>
+          ) : (
+            <div className="flex h-72 items-center justify-center px-6 text-center text-sm text-white/52">
+              아직 표시할 퀴즈 문항이 없습니다.
+            </div>
+          )}
+
+          {view.quizQuestions.length > 0 ? (
+            <div className="border-t border-white/8 px-4 py-4 sm:px-6">
+              <div className="flex min-w-0 gap-3 overflow-x-auto scroll-smooth">
+                {view.quizQuestions.map((question, index) => {
+                  const photo = quizPhotoMap.get(question.photoId);
+                  const isActive = index === activeQuizIndex;
+                  const hasAnswer = Number(answers[question.id]?.mm) > 0;
+
+                  return (
+                    <button
+                      key={question.id}
+                      type="button"
+                      onClick={() => focusQuizQuestion(index)}
+                      className={`relative shrink-0 overflow-hidden rounded-[1.4rem] border text-left transition ${isActive
+                          ? "border-white/40"
+                          : hasAnswer
+                            ? "border-[#efe2c7]/70"
+                            : "border-white/10"
+                        }`}
+                    >
+                      {photo ? (
+                        <img
+                          src={photo.imageSrc}
+                          alt={`퀴즈 ${question.order}`}
+                          className="h-28 w-40 object-cover sm:h-32 sm:w-48"
+                        />
+                      ) : (
+                        <div className="flex h-28 w-40 items-center justify-center bg-white/6 px-4 text-center text-xs text-white/52 sm:h-32 sm:w-48">
+                          사진 없음
+                        </div>
+                      )}
+                      <div className="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/90 to-transparent px-3 py-2">
+                        <p className="text-sm font-medium text-white">
+                          Q{question.order}
+                        </p>
+                        <p className="text-xs text-white/62">
+                          {hasAnswer ? "입력 완료" : "입력 전"}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+        </article>
+      </section>
+
+      <section className="border border-white/10 bg-white/3 p-6 sm:p-8">
+        <div className="flex flex-col gap-3 border-b border-white/10 pb-6">
+          <div>
+            <h2 className="text-3xl font-semibold text-white">4. 제출</h2>
+            <p className="mt-2 text-sm text-white/64">
+              사진 3장 선택과 퀴즈 3문항 입력이 모두 끝나면 제출할 수 있습니다.
+            </p>
+          </div>
         </div>
+
         <div className="mt-8 flex flex-wrap items-center gap-3">
-          <button type="button" className="cta-primary" disabled={isPending || !ready} onClick={submit}>
-            {isPending ? "제출 중..." : "투표와 퀴즈 제출"}
-          </button>
+          <Button
+            type="button"
+            disabled={isPending || !ready}
+            onClick={submit}
+          >
+            {isPending ? "제출 중..." : "제출"}
+          </Button>
           {!view.configured ? (
-            <p className="text-sm text-amber-200/72">환경 변수 구성이 끝나야 실제 제출이 동작합니다.</p>
+            <p className="text-sm text-amber-200/72">
+              환경 변수 구성이 끝나야 실제 제출이 동작합니다.
+            </p>
           ) : null}
           {!view.isOpen ? (
-            <p className="text-sm text-amber-200/72">현재 phase에서는 제출이 잠겨 있습니다.</p>
+            <p className="text-sm text-amber-200/72">
+              지금은 제출 기간이 아닙니다.
+            </p>
           ) : null}
           {message ? <p className="text-sm text-white/72">{message}</p> : null}
         </div>

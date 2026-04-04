@@ -3,7 +3,6 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
-
 import {
   DEFAULT_NOTICES,
   DEFAULT_PHASE,
@@ -38,54 +37,238 @@ import {
   sortQuizRanking,
   sortVoteRanking,
 } from "@/lib/quiz";
-import { getServerSupabase } from "@/lib/supabase/server";
+import {
+  createSignedReadUrl,
+  createSignedUploadUrl,
+  deleteObjects,
+  downloadObject,
+  uploadObject,
+} from "@/lib/r2";
 import type {
   AdminDashboardView,
-  AdminPhotoEntry,
   EventPhase,
   LandingView,
   OutingSchedule,
   OutingSummary,
   PublishedResultsPayload,
   PublicPhoto,
+  ResultPhoto,
   ResultsView,
   SubmissionLookup,
   VoteView,
 } from "@/lib/types";
 
 type OutingRow = typeof outings.$inferSelect;
+const PUBLIC_IMAGE_VERSION = "orientation-2";
+
+const EXIF_CAPTURED_AT_KEYS = [
+  "DateTimeOriginal",
+  "CreateDate",
+  "DateTimeDigitized",
+  "ModifyDate",
+  "DateTime",
+] as const;
+
+function coerceExifNumber(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function normalizeImageDimensions(
+  width: number | null,
+  height: number | null,
+  orientation: number | undefined,
+) {
+  if (!width || !height) {
+    return { width: null, height: null };
+  }
+
+  const shouldSwap = orientation !== undefined && orientation >= 5 && orientation <= 8;
+  return shouldSwap ? { width: height, height: width } : { width, height };
+}
+
+function formatMegapixelLabel(width: number | null, height: number | null) {
+  if (!width || !height) {
+    return null;
+  }
+
+  return `${((width * height) / 1_000_000).toFixed(1)}MP`;
+}
+
+function formatResolutionLabel(width: number | null, height: number | null) {
+  if (!width || !height) {
+    return "정보 없음";
+  }
+
+  const megapixelLabel = formatMegapixelLabel(width, height);
+  return megapixelLabel
+    ? `${width}x${height} (${megapixelLabel})`
+    : `${width}x${height}`;
+}
+
+function parseExifDate(value: unknown) {
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  }
+
+  if (typeof value === "number" && Number.isFinite(value)) {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  }
+
+  if (typeof value !== "string") {
+    return null;
+  }
+
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const normalized = /^\d{4}:\d{2}:\d{2}\s+\d{2}:\d{2}:\d{2}$/.test(trimmed)
+    ? trimmed.replace(/^(\d{4}):(\d{2}):(\d{2})\s+/, "$1-$2-$3T")
+    : trimmed;
+  const date = new Date(normalized);
+
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function extractCapturedAt(exif: Record<string, unknown>) {
+  for (const key of EXIF_CAPTURED_AT_KEYS) {
+    const parsed = parseExifDate(exif[key]);
+    if (parsed) {
+      return parsed;
+    }
+  }
+
+  return null;
+}
+
+function splitFallbackCameraLabel(fallbackCameraLabel: string) {
+  const parts = fallbackCameraLabel
+    .split("/")
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  if (parts.length === 0) {
+    return {
+      cameraModelLabel: "정보 없음",
+      lensLabel: "정보 없음",
+    };
+  }
+
+  if (parts.length === 1) {
+    return {
+      cameraModelLabel: parts[0],
+      lensLabel: "정보 없음",
+    };
+  }
+
+  return {
+    cameraModelLabel: parts.slice(0, -1).join(" "),
+    lensLabel: parts.at(-1) ?? "정보 없음",
+  };
+}
+
+function coerceDisplayLabel(value: string | null | undefined) {
+  const normalized = value?.trim();
+  return normalized ? normalized : "정보 없음";
+}
+
+function extractCameraModelLabel(
+  exif: Record<string, unknown>,
+  fallbackCameraLabel: string,
+) {
+  const fallback = splitFallbackCameraLabel(fallbackCameraLabel);
+  if (fallback.cameraModelLabel !== "정보 없음") {
+    return fallback.cameraModelLabel;
+  }
+
+  const make = typeof exif.Make === "string" ? exif.Make.trim() : "";
+  const model = typeof exif.Model === "string" ? exif.Model.trim() : "";
+
+  if (make && model) {
+    return coerceDisplayLabel(
+      model.toUpperCase().startsWith(make.toUpperCase())
+      ? model
+      : `${make} ${model}`,
+    );
+  }
+
+  if (model) {
+    return coerceDisplayLabel(model);
+  }
+
+  if (make) {
+    return coerceDisplayLabel(make);
+  }
+  return "정보 없음";
+}
+
+function extractLensLabel(
+  exif: Record<string, unknown>,
+  fallbackCameraLabel: string,
+) {
+  const fallback = splitFallbackCameraLabel(fallbackCameraLabel);
+  if (fallback.lensLabel !== "정보 없음") {
+    return fallback.lensLabel;
+  }
+
+  if (typeof exif.LensModel === "string" && exif.LensModel.trim()) {
+    return coerceDisplayLabel(exif.LensModel);
+  }
+
+  if (typeof exif.LensInfo === "string" && exif.LensInfo.trim()) {
+    return coerceDisplayLabel(exif.LensInfo);
+  }
+
+  return "정보 없음";
+}
+
+function extractAdminPhotoMetadata(
+  exif: Record<string, unknown>,
+  fallbackCameraLabel: string,
+) {
+  let width = coerceExifNumber(exif.PixelXDimension) ?? coerceExifNumber(exif.ExifImageWidth);
+  let height = coerceExifNumber(exif.PixelYDimension) ?? coerceExifNumber(exif.ExifImageHeight);
+  const exifOrientation = coerceExifNumber(exif.Orientation) ?? undefined;
+  const normalized = normalizeImageDimensions(width, height, exifOrientation ?? undefined);
+  width = normalized.width;
+  height = normalized.height;
+
+  return {
+    cameraModelLabel: extractCameraModelLabel(exif, fallbackCameraLabel),
+    lensLabel: extractLensLabel(exif, fallbackCameraLabel),
+    resolutionLabel: formatResolutionLabel(width, height),
+    fileSizeLabel: "정보 없음",
+    capturedAt: extractCapturedAt(exif),
+  };
+}
 
 const PHASE_WINDOWS: Array<{
   phase: EventPhase;
   startKey: keyof OutingSchedule;
-  endKey: keyof OutingSchedule;
 }> = [
   {
     phase: "submission",
     startKey: "submissionStartAt",
-    endKey: "submissionEndAt",
   },
   {
     phase: "review",
     startKey: "reviewStartAt",
-    endKey: "reviewEndAt",
   },
   {
     phase: "voting",
     startKey: "votingStartAt",
-    endKey: "votingEndAt",
   },
   {
     phase: "results",
     startKey: "resultsStartAt",
-    endKey: "resultsEndAt",
   },
 ];
 
 function buildPlaceholderImage(label: string, accent: string) {
-  const safeLabel = label.replaceAll("&", "&amp;");
   const svg = `
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" role="img" aria-label="${safeLabel}">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" role="img" aria-label="${label}">
       <defs>
         <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stop-color="#050505" />
@@ -97,8 +280,6 @@ function buildPlaceholderImage(label: string, accent: string) {
       <circle cx="1180" cy="250" r="320" fill="rgba(255,255,255,0.14)" />
       <rect x="180" y="140" width="760" height="720" rx="28" fill="rgba(255,255,255,0.08)" />
       <path d="M280 760 L520 420 L720 610 L940 300 L1180 760 Z" fill="rgba(255,255,255,0.12)" />
-      <text x="180" y="120" fill="rgba(255,255,255,0.72)" font-family="Helvetica, Arial, sans-serif" font-size="28">ANONYMIZED PREVIEW</text>
-      <text x="180" y="920" fill="white" font-family="Helvetica, Arial, sans-serif" font-size="96" font-weight="700">${safeLabel}</text>
     </svg>
   `;
 
@@ -141,13 +322,9 @@ const mockOuting: OutingSummary = {
   title: "샘플 출사",
   description: "반복 운영 가능한 출사 항목 예시",
   submissionStartAt: MOCK_OUTING_SCHEDULE.submissionStartAt,
-  submissionEndAt: MOCK_OUTING_SCHEDULE.submissionEndAt,
   reviewStartAt: MOCK_OUTING_SCHEDULE.reviewStartAt,
-  reviewEndAt: MOCK_OUTING_SCHEDULE.reviewEndAt,
   votingStartAt: MOCK_OUTING_SCHEDULE.votingStartAt,
-  votingEndAt: MOCK_OUTING_SCHEDULE.votingEndAt,
   resultsStartAt: MOCK_OUTING_SCHEDULE.resultsStartAt,
-  resultsEndAt: MOCK_OUTING_SCHEDULE.resultsEndAt,
   resolvedPhase: DEFAULT_PHASE,
   isLive: false,
 };
@@ -172,18 +349,29 @@ function parseMaybeDate(value: string | null | undefined) {
   return value ? new Date(value) : null;
 }
 
+function deriveLegacyPhaseEnds(schedule: OutingSchedule) {
+  return {
+    submissionEndAt: parseMaybeDate(schedule.reviewStartAt),
+    reviewEndAt: parseMaybeDate(schedule.votingStartAt),
+    votingEndAt: parseMaybeDate(schedule.resultsStartAt),
+    resultsEndAt: null,
+  };
+}
+
 function outingWindow(row: OutingRow, phase: EventPhase) {
-  const config = PHASE_WINDOWS.find((entry) => entry.phase === phase)!;
+  const phaseIndex = PHASE_WINDOWS.findIndex((entry) => entry.phase === phase);
+  const config = PHASE_WINDOWS[phaseIndex]!;
+  const nextConfig = PHASE_WINDOWS[phaseIndex + 1];
   return {
     start: row[config.startKey] as Date | null,
-    end: row[config.endKey] as Date | null,
+    end: nextConfig ? (row[nextConfig.startKey] as Date | null) : null,
   };
 }
 
 function resolveOutingPhase(row: OutingRow, now = new Date()): EventPhase {
   for (const config of PHASE_WINDOWS) {
     const start = row[config.startKey] as Date | null;
-    const end = row[config.endKey] as Date | null;
+    const { end } = outingWindow(row, config.phase);
 
     if (start && now < start) {
       return config.phase;
@@ -213,13 +401,8 @@ function isPhaseOpen(row: OutingRow, phase: EventPhase, now = new Date()) {
 
 function isOutingLive(row: OutingRow, now = new Date()) {
   const start = row.submissionStartAt;
-  const end = row.resultsEndAt;
 
   if (start && now < start) {
-    return false;
-  }
-
-  if (end && now >= end) {
     return false;
   }
 
@@ -233,13 +416,9 @@ function toOutingSummary(row: OutingRow, now = new Date()): OutingSummary {
     title: row.title,
     description: row.description,
     submissionStartAt: toIso(row.submissionStartAt),
-    submissionEndAt: toIso(row.submissionEndAt),
     reviewStartAt: toIso(row.reviewStartAt),
-    reviewEndAt: toIso(row.reviewEndAt),
     votingStartAt: toIso(row.votingStartAt),
-    votingEndAt: toIso(row.votingEndAt),
     resultsStartAt: toIso(row.resultsStartAt),
-    resultsEndAt: toIso(row.resultsEndAt),
     resolvedPhase: resolveOutingPhase(row, now),
     isLive: isOutingLive(row, now),
   };
@@ -294,8 +473,8 @@ function mockLanding(issues = defaultIssues()): LandingView {
     notices: DEFAULT_NOTICES,
     metrics: [
       { label: "제출 가능 수", value: "최대 5장" },
-      { label: "투표 선택", value: "정확히 3장" },
-      { label: "퀴즈 문항", value: "3문항" },
+      { label: "투표 선택", value: "3장" },
+      { label: "화각 퀴즈", value: "3문항" },
     ],
     previewPhotos: mockPhotos,
     issues,
@@ -315,7 +494,7 @@ function mockVote(issues = defaultIssues()): VoteView {
         id: "mock-q1",
         photoId: "mock-1",
         order: 1,
-        prompt: "Q1. 이 사진의 풀프레임 환산 화각(mm)을 입력하세요.",
+        prompt: "사진 1",
         answerMm: 35,
         answerAov: diagonalAovFromFocalMm(35),
       },
@@ -323,7 +502,7 @@ function mockVote(issues = defaultIssues()): VoteView {
         id: "mock-q2",
         photoId: "mock-2",
         order: 2,
-        prompt: "Q2. 이 사진의 풀프레임 환산 화각(mm)을 입력하세요.",
+        prompt: "사진 2",
         answerMm: 24,
         answerAov: diagonalAovFromFocalMm(24),
       },
@@ -331,7 +510,7 @@ function mockVote(issues = defaultIssues()): VoteView {
         id: "mock-q3",
         photoId: "mock-3",
         order: 3,
-        prompt: "Q3. 이 사진의 풀프레임 환산 화각(mm)을 입력하세요.",
+        prompt: "사진 3",
         answerMm: 85,
         answerAov: diagonalAovFromFocalMm(85),
       },
@@ -341,12 +520,57 @@ function mockVote(issues = defaultIssues()): VoteView {
 }
 
 function mockResults(issues = defaultIssues()): ResultsView {
+  const mockQuizQuestions = mockVote().quizQuestions.map((question) => ({
+    id: question.id,
+    order: question.order,
+    photoId: question.photoId,
+    answerMm: question.answerMm,
+  }));
+
   return {
     configured: false,
     published: false,
     currentPhase: "results",
     outing: mockOuting,
     phaseLabel: PHASE_LABELS.results,
+    summary: {
+      totalVoters: 12,
+      totalPhotoSubmitters: 8,
+    },
+    photos: mockPhotos.map((photo, index) => ({
+      ...photo,
+      photographerName: `예시 참가자 ${index + 1}`,
+      photographerStudentId: `2024${String(index + 1).padStart(4, "0")}`,
+    })),
+    quizQuestions: mockQuizQuestions,
+    quizRanking: [
+      {
+        personId: "mock-person-1",
+        studentId: "20240002",
+        name: "예시 퀴즈러",
+        totalError: 1.12,
+        exactMatches: 1,
+        submittedAt: new Date().toISOString(),
+        answers: mockQuizQuestions.map((question, index) => ({
+          questionId: question.id,
+          guessedMm: [35, 24, 85][index] ?? null,
+          errorDegrees: [0, 0.42, 0.7][index] ?? null,
+        })),
+      },
+      {
+        personId: "mock-person-2",
+        studentId: "20240003",
+        name: "예시 참가자 3",
+        totalError: 3.45,
+        exactMatches: 0,
+        submittedAt: new Date().toISOString(),
+        answers: mockQuizQuestions.map((question, index) => ({
+          questionId: question.id,
+          guessedMm: [28, 35, 70][index] ?? null,
+          errorDegrees: [1.1, 1.2, 1.15][index] ?? null,
+        })),
+      },
+    ],
     awards: [
       {
         slot: "vote-1",
@@ -363,7 +587,7 @@ function mockResults(issues = defaultIssues()): ResultsView {
         title: "퀴즈 1위",
         winnerName: "예시 퀴즈러",
         winnerStudentId: "20240002",
-        scoreLabel: "총 오차 1.12도",
+        scoreLabel: "총 오차 1.12°",
       },
     ],
     issues,
@@ -391,8 +615,13 @@ function mockAdmin(issues = defaultIssues()): AdminDashboardView {
       reviewStatus: index === 0 ? "approved" : "pending",
       cropFree: index !== 1,
       quizCandidate: index === 0,
+      cameraLabel: "SONY / ILCE-7M4 / FE 20-70mm F4 G",
+      cameraModelLabel: "SONY ILCE-7M4",
+      lensLabel: "FE 20-70mm F4 G",
       focalLabel: photo.focalLabel,
-      cameraLabel: "Canon / EF 35mm",
+      resolutionLabel: "6000x4000 (24.0MP)",
+      fileSizeLabel: "8.40MB",
+      capturedAt: now,
       originalPreviewUrl: photo.imageSrc,
       publicPreviewUrl: photo.imageSrc,
     })),
@@ -415,13 +644,10 @@ async function ensureSettings() {
       title: "기본 출사",
       description: "반복 운영을 위한 기본 출사 항목",
       submissionStartAt: parseMaybeDate(MOCK_OUTING_SCHEDULE.submissionStartAt),
-      submissionEndAt: parseMaybeDate(MOCK_OUTING_SCHEDULE.submissionEndAt),
       reviewStartAt: parseMaybeDate(MOCK_OUTING_SCHEDULE.reviewStartAt),
-      reviewEndAt: parseMaybeDate(MOCK_OUTING_SCHEDULE.reviewEndAt),
       votingStartAt: parseMaybeDate(MOCK_OUTING_SCHEDULE.votingStartAt),
-      votingEndAt: parseMaybeDate(MOCK_OUTING_SCHEDULE.votingEndAt),
       resultsStartAt: parseMaybeDate(MOCK_OUTING_SCHEDULE.resultsStartAt),
-      resultsEndAt: parseMaybeDate(MOCK_OUTING_SCHEDULE.resultsEndAt),
+      ...deriveLegacyPhaseEnds(MOCK_OUTING_SCHEDULE),
       createdAt: now,
       updatedAt: now,
     })
@@ -502,16 +728,15 @@ async function getOrCreatePerson(studentId: string, name: string) {
 }
 
 async function createStorageSignedUrl(path: string, bucket: string) {
-  const supabase = getServerSupabase();
-  const { data, error } = await supabase.storage
-    .from(bucket)
-    .createSignedUrl(path, 60 * 60);
+  return createSignedReadUrl({
+    bucket,
+    key: path,
+    expiresIn: 60 * 60,
+  });
+}
 
-  if (error) {
-    throw error;
-  }
-
-  return data.signedUrl;
+async function removeStorageObjects(bucket: string, paths: string[]) {
+  await deleteObjects(bucket, paths);
 }
 
 async function buildPublicPhotosFromRows(
@@ -526,7 +751,7 @@ async function buildPublicPhotosFromRows(
     id: photo.id,
     publicToken: photo.publicToken,
     imageSrc: photo.publicPath
-      ? `/api/media/${photo.publicToken}`
+      ? `/api/media/${photo.publicToken}?v=${PUBLIC_IMAGE_VERSION}`
       : buildPlaceholderImage(`Photo ${index + 1}`, "#483c2f"),
     title: `Anonymous ${String(index + 1).padStart(2, "0")}`,
     statement: "메타데이터를 제거한 공개본으로만 노출됩니다.",
@@ -537,10 +762,42 @@ async function buildPublicPhotosFromRows(
   }));
 }
 
+async function buildResultPhotosFromRows(
+  rows: Array<{
+    photo: {
+      id: string;
+      publicToken: string;
+      publicPath: string | null;
+      focalLength35: number | null;
+    };
+    person: {
+      name: string;
+      studentId: string;
+    };
+  }>,
+): Promise<ResultPhoto[]> {
+  const publicPhotos = await buildPublicPhotosFromRows(
+    rows.map(({ photo }) => ({
+      id: photo.id,
+      publicToken: photo.publicToken,
+      publicPath: photo.publicPath,
+      focalLength35: photo.focalLength35,
+    })),
+  );
+
+  return publicPhotos.map((photo, index) => ({
+    ...photo,
+    photographerName: rows[index]?.person.name ?? "이름 없음",
+    photographerStudentId: rows[index]?.person.studentId ?? "",
+    title: rows[index]?.person.name
+      ? `${rows[index].person.name}님의 사진`
+      : photo.title,
+  }));
+}
+
 async function createOrUpdatePublicCopy(photoId: string) {
   const db = getDb();
   const env = getOptionalServerEnv();
-  const supabase = getServerSupabase();
 
   const [row] = await db.select().from(photos).where(eq(photos.id, photoId)).limit(1);
 
@@ -548,28 +805,16 @@ async function createOrUpdatePublicCopy(photoId: string) {
     throw new Error("Photo not found.");
   }
 
-  const { data, error } = await supabase.storage
-    .from(env.uploadBucket)
-    .download(row.originalPath);
-
-  if (error || !data) {
-    throw error ?? new Error("Original file download failed.");
-  }
-
-  const buffer = Buffer.from(await data.arrayBuffer());
+  const { buffer } = await downloadObject(env.uploadBucket, row.originalPath);
   const publicAsset = await createPublicImageBuffer(buffer, row.mimeType);
   const publicPath = `public/${row.publicToken}.jpg`;
 
-  const { error: uploadError } = await supabase.storage
-    .from(env.publicBucket)
-    .upload(publicPath, publicAsset.data, {
-      upsert: true,
-      contentType: publicAsset.contentType,
-    });
-
-  if (uploadError) {
-    throw uploadError;
-  }
+  await uploadObject({
+    bucket: env.publicBucket,
+    key: publicPath,
+    body: publicAsset.data,
+    contentType: publicAsset.contentType,
+  });
 
   await db.update(photos).set({ publicPath }).where(eq(photos.id, photoId));
   return publicPath;
@@ -590,16 +835,20 @@ async function prepareResultsPayload(outingId: string) {
     )
     .innerJoin(people, eq(submissionBatches.personId, people.id))
     .where(and(eq(photos.outingId, outingId), eq(photos.reviewStatus, "approved")));
-
-  const publicPhotos = await buildPublicPhotosFromRows(
-    approvedRows.map(({ photo }) => ({
-      id: photo.id,
-      publicToken: photo.publicToken,
-      publicPath: photo.publicPath,
-      focalLength35: photo.focalLength35,
-    })),
-  );
-  const photoMap = new Map(publicPhotos.map((photo) => [photo.id, photo]));
+  const questionRows = await db
+    .select()
+    .from(quizQuestions)
+    .where(eq(quizQuestions.outingId, outingId))
+    .orderBy(asc(quizQuestions.order));
+  const [photoSubmitterCount] = await db
+    .select({ value: sql<number>`count(distinct ${submissionBatches.personId})` })
+    .from(submissionBatches)
+    .where(
+      and(
+        eq(submissionBatches.outingId, outingId),
+        eq(submissionBatches.status, "active"),
+      ),
+    );
 
   const voteRows = await db
     .select({
@@ -639,13 +888,36 @@ async function prepareResultsPayload(outingId: string) {
     })),
   );
 
+  const approvedRowsByPhotoId = new Map(
+    approvedRows.map((row) => [row.photo.id, row]),
+  );
+  const rankedApprovedRows = voteRanking
+    .map((entry) => approvedRowsByPhotoId.get(entry.photoId))
+    .filter((row): row is (typeof approvedRows)[number] => Boolean(row));
+  const resultPhotos = await buildResultPhotosFromRows(rankedApprovedRows);
+  const photoMap = new Map(resultPhotos.map((photo) => [photo.id, photo]));
+  const quizQuestionsForResults = questionRows.map((question) => ({
+    id: question.id,
+    order: question.order,
+    photoId: question.photoId,
+    answerMm: question.answerMm,
+  }));
+
   const quizAnswersBySession = new Map<
     string,
-    Array<{ errorDegrees: number; exactMatch: boolean }>
+    Map<
+      string,
+      {
+        guessedMm: number;
+        errorDegrees: number;
+        exactMatch: boolean;
+      }
+    >
   >();
   for (const row of quizAnswerRows) {
-    const list = quizAnswersBySession.get(row.quiz_answers.voteSessionId) ?? [];
-    list.push({
+    const list = quizAnswersBySession.get(row.quiz_answers.voteSessionId) ?? new Map();
+    list.set(row.quiz_answers.quizQuestionId, {
+      guessedMm: row.quiz_answers.guessedMm,
       errorDegrees: row.quiz_answers.errorDegrees,
       exactMatch: row.quiz_answers.exactMatch,
     });
@@ -654,20 +926,38 @@ async function prepareResultsPayload(outingId: string) {
 
   const quizRanking = sortQuizRanking(
     voteSessionRows.map(({ session, person }) => {
-      const answers = quizAnswersBySession.get(session.id) ?? [];
+      const answers = quizAnswersBySession.get(session.id) ?? new Map();
+      const orderedAnswers = quizQuestionsForResults.map((question) => {
+        const answer = answers.get(question.id);
+        return {
+          questionId: question.id,
+          guessedMm: answer?.guessedMm ?? null,
+          errorDegrees: answer?.errorDegrees ?? null,
+        };
+      });
       return {
         personId: person.id,
         studentId: person.studentId,
         name: person.name,
-        totalError: answers.reduce((sum, entry) => sum + entry.errorDegrees, 0),
-        exactMatches: answers.filter((entry) => entry.exactMatch).length,
+        totalError: orderedAnswers.reduce(
+          (sum, entry) => sum + (entry.errorDegrees ?? 0),
+          0,
+        ),
+        exactMatches: [...answers.values()].filter((entry) => entry.exactMatch).length,
         submittedAt: session.submittedAt.toISOString(),
+        answers: orderedAnswers,
       };
     }),
   );
 
   const basePayload = {
     generatedAt: new Date().toISOString(),
+    summary: {
+      totalVoters: voteSessionRows.length,
+      totalPhotoSubmitters: photoSubmitterCount?.value ?? 0,
+    },
+    photos: resultPhotos,
+    quizQuestions: quizQuestionsForResults,
     voteRanking,
     quizRanking,
   };
@@ -798,7 +1088,7 @@ export async function getVoteView(): Promise<VoteView> {
         id: question.id,
         photoId: question.photoId,
         order: question.order,
-        prompt: `Q${question.order}. 이 사진의 풀프레임 환산 화각(mm)을 입력하세요.`,
+        prompt: `Q${question.order}`,
         answerMm: question.answerMm,
         answerAov: question.answerAov,
       })),
@@ -809,6 +1099,56 @@ export async function getVoteView(): Promise<VoteView> {
       error instanceof Error ? error.message : "투표 데이터를 불러오지 못했습니다.",
     ]);
   }
+}
+
+export async function getVoteBallot(input: {
+  studentId: string;
+  name: string;
+}) {
+  if (!hasRuntimeBackend()) {
+    return {
+      photos: mockPhotos,
+    };
+  }
+
+  const db = getDb();
+  const { activeOuting } = await ensureSettings();
+
+  if (!activeOuting) {
+    throw new Error("활성 출사가 없습니다.");
+  }
+
+  const identity = normalizeIdentity(input.studentId, input.name);
+  const [person] = await db
+    .select()
+    .from(people)
+    .where(eq(people.normalizedKey, identity.key))
+    .limit(1);
+
+  const photoRows = await db
+    .select({
+      id: photos.id,
+      publicToken: photos.publicToken,
+      publicPath: photos.publicPath,
+      focalLength35: photos.focalLength35,
+      ownerPersonId: submissionBatches.personId,
+    })
+    .from(photos)
+    .innerJoin(
+      submissionBatches,
+      eq(photos.submissionBatchId, submissionBatches.id),
+    )
+    .where(and(eq(photos.outingId, activeOuting.id), eq(photos.reviewStatus, "approved")))
+    .orderBy(asc(photos.createdAt));
+
+  const eligibleRows = person
+    ? photoRows.filter((photo) => photo.ownerPersonId !== person.id)
+    : photoRows;
+
+  return {
+    photos:
+      eligibleRows.length > 0 ? await buildPublicPhotosFromRows(eligibleRows) : [],
+  };
 }
 
 export async function getResultsView(): Promise<ResultsView> {
@@ -836,17 +1176,23 @@ export async function getResultsView(): Promise<ResultsView> {
       .where(eq(publishedResults.outingId, activeOuting.id))
       .orderBy(desc(publishedResults.publishedAt))
       .limit(1);
+    const shouldShowPublished =
+      Boolean(published) && outingSummary.resolvedPhase === "results";
+    const payload = shouldShowPublished
+      ? await prepareResultsPayload(activeOuting.id)
+      : null;
 
     return {
       configured: true,
-      published: Boolean(published && outingSummary.resolvedPhase === "results"),
+      published: shouldShowPublished,
       currentPhase: outingSummary.resolvedPhase,
       outing: outingSummary,
       phaseLabel: PHASE_LABELS[outingSummary.resolvedPhase],
-      awards:
-        published && outingSummary.resolvedPhase === "results"
-          ? published.payload.awards
-          : [],
+      summary: payload?.summary ?? mockResults([]).summary,
+      photos: payload?.photos ?? [],
+      quizQuestions: payload?.quizQuestions ?? [],
+      quizRanking: payload?.quizRanking ?? [],
+      awards: payload?.awards ?? [],
       issues: [],
     };
   } catch (error) {
@@ -922,32 +1268,43 @@ export async function getAdminDashboardView(
       .where(eq(quizQuestions.outingId, activeOuting.id))
       .orderBy(asc(quizQuestions.order));
 
-    const adminPhotos: AdminPhotoEntry[] = [];
-    for (const row of rows) {
-      const originalPreviewUrl = await createStorageSignedUrl(
-        row.photo.originalPath,
-        env.uploadBucket,
-      );
-      adminPhotos.push({
-        id: row.photo.id,
-        studentId: row.person.studentId,
-        name: row.person.name,
-        originalFilename: row.photo.originalFilename,
-        mimeType: row.photo.mimeType,
-        submittedAt: row.batch.submittedAt.toISOString(),
-        reviewStatus: row.photo.reviewStatus,
-        cropFree: row.photo.cropFree,
-        quizCandidate: row.photo.quizCandidate,
-        focalLabel: row.photo.focalLength35
-          ? `${roundedQuizAnswerMm(row.photo.focalLength35)}mm eq`
-          : "화각 정보 없음",
-        cameraLabel: row.photo.cameraLabel || "메타데이터 없음",
-        originalPreviewUrl,
-        publicPreviewUrl: row.photo.publicPath
-          ? `/api/media/${row.photo.publicToken}`
-          : buildPlaceholderImage("Pending", "#3a3a3a"),
-      });
-    }
+    const adminPhotos = await Promise.all(
+      rows.map(async (row) => {
+        const originalPreviewUrl = await createStorageSignedUrl(
+          row.photo.originalPath,
+          env.uploadBucket,
+        );
+        const metadata = extractAdminPhotoMetadata(
+          row.photo.exif,
+          row.photo.cameraLabel,
+        );
+
+        return {
+          id: row.photo.id,
+          studentId: row.person.studentId,
+          name: row.person.name,
+          originalFilename: row.photo.originalFilename,
+          mimeType: row.photo.mimeType,
+          submittedAt: row.batch.submittedAt.toISOString(),
+          reviewStatus: row.photo.reviewStatus,
+          cropFree: row.photo.cropFree,
+          quizCandidate: row.photo.quizCandidate,
+          cameraLabel: row.photo.cameraLabel || "메타데이터 없음",
+          cameraModelLabel: metadata.cameraModelLabel,
+          lensLabel: metadata.lensLabel,
+          focalLabel: row.photo.focalLength35
+            ? `${roundedQuizAnswerMm(row.photo.focalLength35)}mm eq`
+            : "화각 정보 없음",
+          resolutionLabel: metadata.resolutionLabel,
+          fileSizeLabel: metadata.fileSizeLabel,
+          capturedAt: metadata.capturedAt,
+          originalPreviewUrl,
+          publicPreviewUrl: row.photo.publicPath
+            ? `/api/media/${row.photo.publicToken}`
+            : null,
+        };
+      }),
+    );
 
     return {
       configured: true,
@@ -967,7 +1324,7 @@ export async function getAdminDashboardView(
         answerMm: question.answerMm,
         answerAov: question.answerAov,
       })),
-      preparedResults: null,
+      preparedResults: await prepareResultsPayload(activeOuting.id),
       issues: [],
     };
   } catch (error) {
@@ -996,7 +1353,7 @@ export async function createSignedUploads(input: {
   files: Array<{ name: string; type: string }>;
 }) {
   if (!hasRuntimeBackend()) {
-    throw new Error("Supabase backend is not configured.");
+    throw new Error("Backend is not configured.");
   }
 
   if (input.files.length === 0 || input.files.length > 5) {
@@ -1009,7 +1366,6 @@ export async function createSignedUploads(input: {
   }
 
   const env = getOptionalServerEnv();
-  const supabase = getServerSupabase();
   const identity = normalizeIdentity(input.studentId, input.name);
 
   const uploads = await Promise.all(
@@ -1027,18 +1383,17 @@ export async function createSignedUploads(input: {
 
       const objectId = randomUUID();
       const path = `${activeOuting.slug}/${identity.key}/${objectId}.${extension}`;
-      const { data, error } = await supabase.storage
-        .from(env.uploadBucket)
-        .createSignedUploadUrl(path);
-
-      if (error || !data) {
-        throw error ?? new Error("Signed upload URL generation failed.");
-      }
+      const signed = await createSignedUploadUrl({
+        bucket: env.uploadBucket,
+        key: path,
+        contentType: file.type,
+        expiresIn: 60 * 60,
+      });
 
       return {
         path,
-        token: data.token,
-        bucket: env.uploadBucket,
+        url: signed.url,
+        headers: signed.headers,
         type: file.type,
         name: file.name,
       };
@@ -1063,7 +1418,6 @@ export async function finalizeSubmission(input: {
 
   const db = getDb();
   const env = getOptionalServerEnv();
-  const supabase = getServerSupabase();
   const { activeOuting } = await ensureSettings();
 
   if (!activeOuting) {
@@ -1106,15 +1460,7 @@ export async function finalizeSubmission(input: {
   });
 
   for (const file of input.uploadedFiles) {
-    const { data, error } = await supabase.storage
-      .from(env.uploadBucket)
-      .download(file.path);
-
-    if (error || !data) {
-      throw error ?? new Error("업로드한 원본 파일을 다시 읽지 못했습니다.");
-    }
-
-    const buffer = Buffer.from(await data.arrayBuffer());
+    const { buffer } = await downloadObject(env.uploadBucket, file.path);
     const metadata = await extractPhotoMetadata(buffer);
 
     await db.insert(photos).values({
@@ -1314,14 +1660,28 @@ export async function submitVote(input: {
   }
 
   const approvedPhotos = await db
-    .select({ id: photos.id })
+    .select({
+      id: photos.id,
+      ownerPersonId: submissionBatches.personId,
+    })
     .from(photos)
+    .innerJoin(
+      submissionBatches,
+      eq(photos.submissionBatchId, submissionBatches.id),
+    )
     .where(and(eq(photos.outingId, activeOuting.id), eq(photos.reviewStatus, "approved")));
 
-  const approvedPhotoIds = new Set(approvedPhotos.map((photo) => photo.id));
+  const approvedPhotoMap = new Map(
+    approvedPhotos.map((photo) => [photo.id, photo.ownerPersonId]),
+  );
   for (const photoId of input.selectedPhotoIds) {
-    if (!approvedPhotoIds.has(photoId)) {
+    const ownerPersonId = approvedPhotoMap.get(photoId);
+    if (!ownerPersonId) {
       throw new Error("투표 대상이 아닌 사진이 포함되어 있습니다.");
+    }
+
+    if (ownerPersonId === person.id) {
+      throw new Error("본인이 제출한 사진에는 투표할 수 없습니다.");
     }
   }
 
@@ -1379,20 +1739,15 @@ export async function submitVote(input: {
 
 export async function updateEventSettings(input: {
   activeOutingId: string | null;
-  notices: string[];
   outing: {
     id?: string | null;
     slug?: string | null;
     title: string;
     description: string;
     submissionStartAt: string | null;
-    submissionEndAt: string | null;
     reviewStartAt: string | null;
-    reviewEndAt: string | null;
     votingStartAt: string | null;
-    votingEndAt: string | null;
     resultsStartAt: string | null;
-    resultsEndAt: string | null;
   };
 }) {
   if (!hasRuntimeBackend()) {
@@ -1403,6 +1758,7 @@ export async function updateEventSettings(input: {
   const now = new Date();
   const outingId = input.outing.id || randomUUID();
   const slug = slugify(input.outing.slug || input.outing.title);
+  const phaseEnds = deriveLegacyPhaseEnds(input.outing);
 
   await db
     .insert(outings)
@@ -1412,13 +1768,10 @@ export async function updateEventSettings(input: {
       title: input.outing.title.trim(),
       description: input.outing.description.trim(),
       submissionStartAt: parseMaybeDate(input.outing.submissionStartAt),
-      submissionEndAt: parseMaybeDate(input.outing.submissionEndAt),
       reviewStartAt: parseMaybeDate(input.outing.reviewStartAt),
-      reviewEndAt: parseMaybeDate(input.outing.reviewEndAt),
       votingStartAt: parseMaybeDate(input.outing.votingStartAt),
-      votingEndAt: parseMaybeDate(input.outing.votingEndAt),
       resultsStartAt: parseMaybeDate(input.outing.resultsStartAt),
-      resultsEndAt: parseMaybeDate(input.outing.resultsEndAt),
+      ...phaseEnds,
       createdAt: now,
       updatedAt: now,
     })
@@ -1429,13 +1782,10 @@ export async function updateEventSettings(input: {
         title: input.outing.title.trim(),
         description: input.outing.description.trim(),
         submissionStartAt: parseMaybeDate(input.outing.submissionStartAt),
-        submissionEndAt: parseMaybeDate(input.outing.submissionEndAt),
         reviewStartAt: parseMaybeDate(input.outing.reviewStartAt),
-        reviewEndAt: parseMaybeDate(input.outing.reviewEndAt),
         votingStartAt: parseMaybeDate(input.outing.votingStartAt),
-        votingEndAt: parseMaybeDate(input.outing.votingEndAt),
         resultsStartAt: parseMaybeDate(input.outing.resultsStartAt),
-        resultsEndAt: parseMaybeDate(input.outing.resultsEndAt),
+        ...phaseEnds,
         updatedAt: now,
       },
     });
@@ -1444,12 +1794,84 @@ export async function updateEventSettings(input: {
     .update(eventSettings)
     .set({
       activeOutingId: input.activeOutingId ?? outingId,
-      notices: input.notices.filter(Boolean),
       updatedAt: now,
     })
     .where(eq(eventSettings.id, SETTINGS_ROW_ID));
 
   return { outingId };
+}
+
+export async function deleteOuting(outingId: string) {
+  if (!hasRuntimeBackend()) {
+    throw new Error("Backend is not configured.");
+  }
+
+  const db = getDb();
+  const env = getOptionalServerEnv();
+  const { settings } = await ensureSettings();
+
+  const [outing] = await db.select().from(outings).where(eq(outings.id, outingId)).limit(1);
+  if (!outing) {
+    throw new Error("삭제할 출사를 찾지 못했습니다.");
+  }
+
+  const photoRows = await db
+    .select({
+      id: photos.id,
+      originalPath: photos.originalPath,
+      publicPath: photos.publicPath,
+    })
+    .from(photos)
+    .where(eq(photos.outingId, outingId));
+
+  const voteSessionRows = await db
+    .select({ id: voteSessions.id })
+    .from(voteSessions)
+    .where(eq(voteSessions.outingId, outingId));
+
+  const voteSessionIds = voteSessionRows.map((row) => row.id);
+  const originalPaths = photoRows.map((row) => row.originalPath);
+  const publicPaths = photoRows
+    .map((row) => row.publicPath)
+    .filter((value): value is string => Boolean(value));
+
+  if (voteSessionIds.length > 0) {
+    await db.delete(photoVotes).where(inArray(photoVotes.voteSessionId, voteSessionIds));
+    await db.delete(quizAnswers).where(inArray(quizAnswers.voteSessionId, voteSessionIds));
+    await db.delete(voteSessions).where(inArray(voteSessions.id, voteSessionIds));
+  }
+
+  await db.delete(quizQuestions).where(eq(quizQuestions.outingId, outingId));
+  await db.delete(publishedResults).where(eq(publishedResults.outingId, outingId));
+  await db.delete(photos).where(eq(photos.outingId, outingId));
+  await db.delete(submissionBatches).where(eq(submissionBatches.outingId, outingId));
+  await db.delete(outings).where(eq(outings.id, outingId));
+
+  await removeStorageObjects(env.uploadBucket, originalPaths);
+  await removeStorageObjects(env.publicBucket, publicPaths);
+
+  const remainingOutings = await db
+    .select()
+    .from(outings)
+    .orderBy(desc(outings.createdAt));
+
+  const nextActiveOutingId =
+    settings.activeOutingId === outingId
+      ? (remainingOutings[0]?.id ?? null)
+      : settings.activeOutingId;
+
+  await db
+    .update(eventSettings)
+    .set({
+      activeOutingId: nextActiveOutingId,
+      updatedAt: new Date(),
+    })
+    .where(eq(eventSettings.id, SETTINGS_ROW_ID));
+
+  return {
+    deletedOutingId: outingId,
+    nextActiveOutingId,
+  };
 }
 
 export async function updatePhotoReview(input: {
@@ -1463,19 +1885,98 @@ export async function updatePhotoReview(input: {
   }
 
   const db = getDb();
+  const [photoRow] = await db
+    .select({
+      id: photos.id,
+      outingId: photos.outingId,
+      focalLength35: photos.focalLength35,
+      focalLength: photos.focalLength,
+      quizCandidate: photos.quizCandidate,
+    })
+    .from(photos)
+    .where(eq(photos.id, input.photoId));
+
+  if (!photoRow) {
+    throw new Error("사진을 찾을 수 없습니다.");
+  }
+
+  const nextQuizCandidate =
+    input.reviewStatus === "approved" && input.cropFree && input.quizCandidate;
+
+  if (nextQuizCandidate && !photoRow.focalLength35 && !photoRow.focalLength) {
+    throw new Error("메타데이터에 화각 정보가 없는 사진은 퀴즈 후보로 선택할 수 없습니다.");
+  }
+
+  if (nextQuizCandidate) {
+    const [candidateCount] = await db
+      .select({ value: sql<number>`count(*)` })
+      .from(photos)
+      .where(
+        and(
+          eq(photos.outingId, photoRow.outingId),
+          eq(photos.quizCandidate, true),
+          sql`${photos.id} <> ${photoRow.id}`,
+        ),
+      );
+
+    if ((candidateCount?.value ?? 0) >= 3) {
+      throw new Error("퀴즈 후보는 최대 3장까지 선택할 수 있습니다.");
+    }
+  }
+
   await db
     .update(photos)
     .set({
       reviewStatus: input.reviewStatus,
       cropFree: input.cropFree,
-      quizCandidate:
-        input.reviewStatus === "approved" && input.cropFree && input.quizCandidate,
+      quizCandidate: nextQuizCandidate,
     })
     .where(eq(photos.id, input.photoId));
 
   if (input.reviewStatus === "approved") {
     await createOrUpdatePublicCopy(input.photoId);
   }
+
+  await syncQuizQuestionsForOuting(photoRow.outingId);
+}
+
+async function syncQuizQuestionsForOuting(outingId: string) {
+  const db = getDb();
+  const candidateRows = await db
+    .select({
+      id: photos.id,
+      focalLength35: photos.focalLength35,
+      focalLength: photos.focalLength,
+    })
+    .from(photos)
+    .where(and(eq(photos.outingId, outingId), eq(photos.quizCandidate, true)))
+    .orderBy(asc(photos.createdAt));
+
+  await db.delete(quizQuestions).where(eq(quizQuestions.outingId, outingId));
+
+  if (candidateRows.length !== 3) {
+    return;
+  }
+
+  await db.insert(quizQuestions).values(
+    candidateRows.map((row, index) => {
+      const focal = row.focalLength35 ?? row.focalLength;
+      if (!focal) {
+        throw new Error("메타데이터에 화각 정보가 없는 사진은 퀴즈에 사용할 수 없습니다.");
+      }
+
+      const answerMm = roundedQuizAnswerMm(focal);
+      return {
+        id: randomUUID(),
+        outingId,
+        photoId: row.id,
+        order: index + 1,
+        answerMm,
+        answerAov: diagonalAovFromFocalMm(answerMm),
+        createdAt: new Date(),
+      };
+    }),
+  );
 }
 
 export async function selectQuizPhotos(photoIds: string[]) {
@@ -1588,7 +2089,6 @@ export async function getPublicAssetByToken(publicToken: string) {
 
   const db = getDb();
   const env = getOptionalServerEnv();
-  const supabase = getServerSupabase();
   const [photo] = await db
     .select()
     .from(photos)
@@ -1599,17 +2099,11 @@ export async function getPublicAssetByToken(publicToken: string) {
     return null;
   }
 
-  const { data, error } = await supabase.storage
-    .from(env.publicBucket)
-    .download(photo.publicPath);
-
-  if (error || !data) {
-    throw error ?? new Error("Public asset download failed.");
-  }
+  const asset = await downloadObject(env.publicBucket, photo.publicPath);
 
   return {
     filename: `photo-${publicToken}.jpg`,
-    buffer: Buffer.from(await data.arrayBuffer()),
-    contentType: "image/jpeg",
+    buffer: asset.buffer,
+    contentType: asset.contentType ?? "image/jpeg",
   };
 }

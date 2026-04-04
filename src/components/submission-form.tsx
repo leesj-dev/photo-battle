@@ -1,13 +1,20 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useId, useMemo, useRef, useState, useTransition } from "react";
 
-import { getBrowserSupabase } from "@/lib/supabase/browser";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  getIdentityError,
+  normalizeStudentIdInput,
+} from "@/lib/identity-validation";
 import type { SubmissionLookup } from "@/lib/types";
 
 interface SubmissionFormProps {
   backendReady: boolean;
   currentPhase: string;
+  isOpen: boolean;
+  accessDescription?: string | null;
 }
 
 interface UploadDescriptor {
@@ -19,26 +26,52 @@ interface UploadDescriptor {
 export function SubmissionForm({
   backendReady,
   currentPhase,
+  isOpen,
+  accessDescription,
 }: SubmissionFormProps) {
+  const fileInputId = useId();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [studentId, setStudentId] = useState("");
   const [name, setName] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [existing, setExisting] = useState<SubmissionLookup | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+  const strictIdentityError = useMemo(
+    () => getIdentityError(studentId, name),
+    [name, studentId],
+  );
+  const identityError = studentId || name ? strictIdentityError : null;
+  const hasValidIdentity = strictIdentityError === null;
 
   const canSubmit = useMemo(
     () =>
       backendReady &&
+      isOpen &&
       currentPhase === "submission" &&
-      studentId.trim() &&
-      name.trim() &&
+      hasValidIdentity &&
       files.length > 0 &&
       files.length <= 5,
-    [backendReady, currentPhase, files.length, name, studentId],
+    [backendReady, currentPhase, files.length, hasValidIdentity, isOpen],
   );
 
+  function clearSelectedFiles() {
+    setFiles([]);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  }
+
+  function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
+    setFiles(Array.from(event.target.files ?? []).slice(0, 5));
+  }
+
   async function lookupSubmission() {
+    if (!hasValidIdentity) {
+      setMessage(strictIdentityError);
+      return;
+    }
+
     setMessage(null);
     const response = await fetch(
       `/api/submissions/me?studentId=${encodeURIComponent(studentId)}&name=${encodeURIComponent(name)}`,
@@ -52,6 +85,11 @@ export function SubmissionForm({
   }
 
   function submitFiles() {
+    if (!hasValidIdentity) {
+      setMessage(strictIdentityError);
+      return;
+    }
+
     startTransition(async () => {
       try {
         setMessage(null);
@@ -69,26 +107,31 @@ export function SubmissionForm({
         });
         const createData = (await createResponse.json()) as {
           error?: string;
-          uploads: Array<{ path: string; token: string; bucket: string }>;
+          uploads: Array<{
+            path: string;
+            url: string;
+            headers: Record<string, string>;
+          }>;
         };
 
         if (!createResponse.ok) {
           throw new Error(createData.error ?? "업로드 URL 생성에 실패했습니다.");
         }
 
-        const supabase = getBrowserSupabase();
         const uploadedFiles: UploadDescriptor[] = [];
 
         for (const [index, upload] of createData.uploads.entries()) {
           const file = files[index];
-          const { error } = await supabase.storage
-            .from(upload.bucket)
-            .uploadToSignedUrl(upload.path, upload.token, file, {
-              contentType: file.type,
-            });
+          const uploadResponse = await fetch(upload.url, {
+            method: "PUT",
+            headers: upload.headers,
+            body: file,
+          });
 
-          if (error) {
-            throw error;
+          if (!uploadResponse.ok) {
+            throw new Error(
+              `파일 업로드에 실패했습니다. (${uploadResponse.status})`,
+            );
           }
 
           uploadedFiles.push({
@@ -116,7 +159,7 @@ export function SubmissionForm({
           throw new Error(finalizeData.error ?? "제출 확정에 실패했습니다.");
         }
 
-        setFiles([]);
+        clearSelectedFiles();
         setMessage("제출이 완료되었습니다. 마감 전에는 같은 브라우저에서 취소 후 재제출할 수 있습니다.");
         await lookupSubmission();
       } catch (error) {
@@ -126,6 +169,11 @@ export function SubmissionForm({
   }
 
   function cancelSubmission() {
+    if (!hasValidIdentity) {
+      setMessage(strictIdentityError);
+      return;
+    }
+
     startTransition(async () => {
       try {
         const response = await fetch("/api/submissions/cancel", {
@@ -147,20 +195,8 @@ export function SubmissionForm({
   }
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+    <div className="max-w-xl">
       <section className="space-y-5">
-        <div className="space-y-3">
-          <p className="eyebrow">Submission</p>
-          <h2 className="section-title">원본 사진 최대 5장</h2>
-          <p className="body-copy">
-            학번과 이름을 입력한 뒤 원본 JPEG 또는 HEIC를 제출합니다. 기존 제출이 있으면 먼저 조회하고 취소한 뒤 새 묶음으로 다시 올립니다.
-          </p>
-        </div>
-        <div className="grid gap-3 text-sm text-white/65">
-          <p>1. 메타데이터가 보존된 원본 파일만 허용</p>
-          <p>2. 제출 후에도 마감 전까지 전체 취소 후 재제출 가능</p>
-          <p>3. 크롭 여부는 관리자 검수에서 별도로 확인</p>
-        </div>
         {existing?.found ? (
           <div className="rounded-[26px] border border-amber-200/15 bg-amber-200/8 p-5 text-sm text-white/72">
             <p className="font-medium text-white">현재 브라우저에서 찾은 기존 제출</p>
@@ -175,43 +211,69 @@ export function SubmissionForm({
                 </li>
               ))}
             </ul>
-            <button type="button" className="cta-secondary mt-5" onClick={cancelSubmission} disabled={isPending}>
+            <Button
+              type="button"
+              variant="secondary"
+              className="mt-5"
+              onClick={cancelSubmission}
+              disabled={isPending || !hasValidIdentity}
+            >
               기존 제출 취소
-            </button>
+            </Button>
           </div>
         ) : null}
       </section>
 
-      <section className="rounded-[32px] border border-white/10 bg-white/[0.03] p-6 shadow-[0_30px_90px_rgba(0,0,0,0.32)] sm:p-8">
+      <section className="rounded-4xl border border-white/10 bg-white/3 p-6 shadow-[0_30px_90px_rgba(0,0,0,0.32)] sm:p-8">
         <div className="grid gap-5">
           <label className="grid gap-2">
             <span className="text-sm text-white/62">학번</span>
-            <input
-              className="field"
+            <Input
               value={studentId}
-              onChange={(event) => setStudentId(event.target.value)}
+              onChange={(event) =>
+                setStudentId(normalizeStudentIdInput(event.target.value))
+              }
               placeholder="20241234"
+              inputMode="numeric"
+              maxLength={8}
             />
           </label>
           <label className="grid gap-2">
             <span className="text-sm text-white/62">이름</span>
-            <input
-              className="field"
+            <Input
               value={name}
               onChange={(event) => setName(event.target.value)}
               placeholder="홍길동"
             />
           </label>
-          <label className="grid gap-2">
+          {identityError ? (
+            <p className="text-sm text-amber-200/74">{identityError}</p>
+          ) : null}
+          <div className="grid gap-2">
             <span className="text-sm text-white/62">사진 파일</span>
             <input
+              ref={fileInputRef}
+              id={fileInputId}
               type="file"
               accept="image/jpeg,image/heic,image/heif"
               multiple
-              className="field file:mr-4 file:rounded-full file:border-0 file:bg-[#efe2c7] file:px-4 file:py-2 file:text-sm file:font-semibold file:text-black"
-              onChange={(event) => setFiles(Array.from(event.target.files ?? []).slice(0, 5))}
+              className="sr-only"
+              onChange={handleFileChange}
             />
-          </label>
+            <label
+              htmlFor={fileInputId}
+              className="flex min-h-12 cursor-pointer items-center gap-3 rounded-[1.2rem] border border-white/10 bg-white/4 px-3 py-3 text-sm text-white transition-colors hover:bg-white/6"
+            >
+              <span className="inline-flex h-10 shrink-0 items-center rounded-full bg-[var(--accent)] px-5 text-sm font-semibold text-black">
+                파일 선택
+              </span>
+              <span className="truncate text-white/58">
+                {files.length === 0
+                  ? "JPEG, HEIC, HEIF 파일 최대 5장"
+                  : `${files.length}개 파일 선택됨`}
+              </span>
+            </label>
+          </div>
           <div className="grid gap-2 text-sm text-white/56">
             {files.length === 0 ? (
               <p>선택된 파일이 없습니다.</p>
@@ -224,21 +286,26 @@ export function SubmissionForm({
             )}
           </div>
           <div className="flex flex-wrap gap-3">
-            <button type="button" className="cta-secondary" onClick={lookupSubmission} disabled={isPending || !studentId || !name}>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={lookupSubmission}
+              disabled={isPending || !hasValidIdentity}
+            >
               기존 제출 조회
-            </button>
-            <button type="button" className="cta-primary" onClick={submitFiles} disabled={isPending || !canSubmit}>
-              {isPending ? "처리 중..." : "제출 확정"}
-            </button>
+            </Button>
+            <Button type="button" onClick={submitFiles} disabled={isPending || !canSubmit}>
+              {isPending ? "처리 중..." : "제출"}
+            </Button>
           </div>
           {!backendReady ? (
             <p className="text-sm text-amber-200/74">
               `.env`와 Supabase/DB 구성이 끝나야 실제 업로드가 동작합니다.
             </p>
           ) : null}
-          {currentPhase !== "submission" ? (
+          {!isOpen ? (
             <p className="text-sm text-amber-200/74">
-              현재 phase에서는 새 제출이 비활성화됩니다.
+              {accessDescription ?? "지금은 사진 제출 기간이 아닙니다."}
             </p>
           ) : null}
           {message ? <p className="text-sm text-white/72">{message}</p> : null}

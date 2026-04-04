@@ -19,7 +19,7 @@ export function multiplierFromFocalMm(focalMm: number) {
 }
 
 export function focalMmFromMultiplier(multiplier: number) {
-  return Number((multiplier * PHONE_BASE_FOCAL_MM).toFixed(1));
+  return Math.round(multiplier * PHONE_BASE_FOCAL_MM);
 }
 
 export function roundedQuizAnswerMm(value: number) {
@@ -49,6 +49,13 @@ interface QuizRankingEntry {
   submittedAt: string;
 }
 
+function findNextUnawardedEntry<T extends { personId: string }>(
+  entries: T[],
+  awardedPeople: Set<string>,
+) {
+  return entries.find((entry) => !awardedPeople.has(entry.personId));
+}
+
 export function buildAwards(
   payload: Omit<PublishedResultsPayload, "awards">,
   photoMap: Map<string, PublicPhoto>,
@@ -58,9 +65,7 @@ export function buildAwards(
 
   for (const slot of AWARD_SLOT_ORDER) {
     if (slot.category === "vote") {
-      const winner = payload.voteRanking.find(
-        (entry) => !awardedPeople.has(entry.personId),
-      );
+      const winner = findNextUnawardedEntry(payload.voteRanking, awardedPeople);
 
       if (!winner) {
         continue;
@@ -79,9 +84,7 @@ export function buildAwards(
       continue;
     }
 
-    const winner = payload.quizRanking.find(
-      (entry) => !awardedPeople.has(entry.personId),
-    );
+    const winner = findNextUnawardedEntry(payload.quizRanking, awardedPeople);
 
     if (!winner) {
       continue;
@@ -94,7 +97,7 @@ export function buildAwards(
       title: slot.title,
       winnerName: winner.name,
       winnerStudentId: winner.studentId,
-      scoreLabel: `총 오차 ${winner.totalError.toFixed(2)}도`,
+      scoreLabel: `총 오차 ${winner.totalError.toFixed(2)}°`,
     });
   }
 

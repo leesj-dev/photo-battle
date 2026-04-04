@@ -17,6 +17,11 @@ export interface PublicPhoto {
   focalLabel: string;
 }
 
+export interface ResultPhoto extends PublicPhoto {
+  photographerName: string;
+  photographerStudentId: string;
+}
+
 export interface QuizQuestionView {
   id: string;
   photoId: string;
@@ -28,13 +33,9 @@ export interface QuizQuestionView {
 
 export interface OutingSchedule {
   submissionStartAt: string | null;
-  submissionEndAt: string | null;
   reviewStartAt: string | null;
-  reviewEndAt: string | null;
   votingStartAt: string | null;
-  votingEndAt: string | null;
   resultsStartAt: string | null;
-  resultsEndAt: string | null;
 }
 
 export interface OutingSummary extends OutingSchedule {
@@ -96,8 +97,37 @@ export interface AwardSlotResult {
   photo?: PublicPhoto;
 }
 
+export interface ResultsSummary {
+  totalVoters: number;
+  totalPhotoSubmitters: number;
+}
+
+export interface ResultsQuizQuestion {
+  id: string;
+  order: number;
+  photoId: string;
+  answerMm: number;
+}
+
+export interface QuizRankingResult {
+  personId: string;
+  studentId: string;
+  name: string;
+  totalError: number;
+  exactMatches: number;
+  submittedAt: string;
+  answers: Array<{
+    questionId: string;
+    guessedMm: number | null;
+    errorDegrees: number | null;
+  }>;
+}
+
 export interface PublishedResultsPayload {
   generatedAt: string;
+  summary: ResultsSummary;
+  photos: ResultPhoto[];
+  quizQuestions: ResultsQuizQuestion[];
   voteRanking: Array<{
     personId: string;
     studentId: string;
@@ -105,14 +135,7 @@ export interface PublishedResultsPayload {
     votes: number;
     photoId: string;
   }>;
-  quizRanking: Array<{
-    personId: string;
-    studentId: string;
-    name: string;
-    totalError: number;
-    exactMatches: number;
-    submittedAt: string;
-  }>;
+  quizRanking: QuizRankingResult[];
   awards: AwardSlotResult[];
 }
 
@@ -122,6 +145,10 @@ export interface ResultsView {
   currentPhase: EventPhase;
   outing: OutingSummary | null;
   phaseLabel: string;
+  summary: ResultsSummary;
+  photos: ResultPhoto[];
+  quizQuestions: ResultsQuizQuestion[];
+  quizRanking: QuizRankingResult[];
   awards: AwardSlotResult[];
   issues: string[];
 }
@@ -136,10 +163,15 @@ export interface AdminPhotoEntry {
   reviewStatus: ReviewStatus;
   cropFree: boolean;
   quizCandidate: boolean;
-  focalLabel: string;
   cameraLabel: string;
+  cameraModelLabel: string;
+  lensLabel: string;
+  focalLabel: string;
+  resolutionLabel: string;
+  fileSizeLabel: string;
+  capturedAt: string | null;
   originalPreviewUrl: string;
-  publicPreviewUrl: string;
+  publicPreviewUrl: string | null;
 }
 
 export interface AdminDashboardView {

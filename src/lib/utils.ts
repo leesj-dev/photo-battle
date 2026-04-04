@@ -6,7 +6,7 @@ export function cn(...inputs: Array<string | false | null | undefined>) {
 
 export function formatDateTime(value: string | Date | null | undefined) {
   if (!value) {
-    return "미정";
+    return "정보 없음";
   }
 
   const date = typeof value === "string" ? new Date(value) : value;
@@ -22,7 +22,7 @@ export function formatDateTime(value: string | Date | null | undefined) {
 
 export function formatCompactDate(value: string | Date | null | undefined) {
   if (!value) {
-    return "미정";
+    return "정보 없음";
   }
 
   const date = typeof value === "string" ? new Date(value) : value;

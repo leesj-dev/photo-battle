@@ -30,11 +30,7 @@ export const PHASE_LABELS: Record<EventPhase, string> = {
 
 export const MOCK_OUTING_SCHEDULE = {
   submissionStartAt: "2026-04-01T00:00:00.000Z",
-  submissionEndAt: "2026-04-07T14:00:00.000Z",
   reviewStartAt: "2026-04-07T14:00:00.000Z",
-  reviewEndAt: "2026-04-10T14:00:00.000Z",
   votingStartAt: "2026-04-10T14:00:00.000Z",
-  votingEndAt: "2026-04-14T14:00:00.000Z",
   resultsStartAt: "2026-04-14T14:00:00.000Z",
-  resultsEndAt: null,
 } as const;

@@ -1,40 +1,202 @@
 /* eslint-disable @next/next/no-img-element */
 
-import type { ResultsView } from "@/lib/types";
+import { ResultsPhotoCarousel } from "@/components/results-photo-carousel";
+import type { QuizRankingResult, ResultsView } from "@/lib/types";
+
+const RESULTS_IMAGE_BACKGROUND =
+  "bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.08),transparent_40%),linear-gradient(135deg,#080808,#1a1a1a)]";
+
+function formatQuizGuess(value: number | null) {
+  return value === null ? "-" : `${Math.round(value)}mm`;
+}
+
+function formatAverageQuizError(totalError: number, questionCount: number) {
+  if (questionCount <= 0) {
+    return "-";
+  }
+
+  return `${(totalError / questionCount).toFixed(2)}°`;
+}
+
+function medalForRank(index: number) {
+  if (index === 0) {
+    return "🥇";
+  }
+
+  if (index === 1) {
+    return "🥈";
+  }
+
+  return "";
+}
+
+function findQuizAwardRows(view: ResultsView) {
+  const quizAwards = view.awards.filter((award) => award.category === "quiz");
+  const quizRankingMap = new Map(
+    view.quizRanking.map((entry) => [entry.studentId, entry] as const),
+  );
+
+  return quizAwards
+    .map((award) => ({
+      award,
+      ranking: quizRankingMap.get(award.winnerStudentId) ?? null,
+    }))
+    .filter(
+      (entry): entry is { award: (typeof quizAwards)[number]; ranking: QuizRankingResult } =>
+        Boolean(entry.ranking),
+    );
+}
 
 export function ResultsBoard({ view }: { view: ResultsView }) {
   if (!view.published) {
     return (
-      <section className="rounded-[34px] border border-white/10 bg-white/[0.03] p-8 text-white/72">
-        <p className="eyebrow">Results</p>
+      <section className="rounded-[34px] border border-white/10 bg-white/3 p-8 text-white/72">
+        <p className="eyebrow">결과</p>
         <h2 className="mt-4 text-3xl font-semibold text-white">아직 발표 전입니다</h2>
-        <p className="mt-4 max-w-2xl text-base leading-7">
-          관리자에서 집계를 확정하고 publish 해야 공개 결과 페이지에 수상자가 표시됩니다.
-        </p>
       </section>
     );
   }
 
+  const voteAwards = view.awards.filter((award) => award.category === "vote");
+  const quizAwardRows = findQuizAwardRows(view);
+  const photoById = new Map(view.photos.map((photo) => [photo.id, photo] as const));
+
   return (
-    <section className="grid gap-6 lg:grid-cols-2">
-      {view.awards.map((award) => (
-        <article
-          key={award.slot}
-          className="overflow-hidden rounded-[34px] border border-white/10 bg-white/[0.03]"
-        >
-          {award.photo ? (
-            <img src={award.photo.imageSrc} alt={award.photo.title} className="aspect-[16/10] w-full object-cover" />
-          ) : (
-            <div className="aspect-[16/10] bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.08),transparent_40%),linear-gradient(135deg,#080808,#1a1a1a)]" />
-          )}
-          <div className="space-y-3 px-6 py-6">
-            <p className="eyebrow">{award.title}</p>
-            <h3 className="text-3xl font-semibold text-white">{award.winnerName}</h3>
-            <p className="text-sm text-white/56">{award.winnerStudentId}</p>
-            <p className="text-base text-white/74">{award.scoreLabel}</p>
+    <div className="grid gap-10">
+      <section className="border border-white/10 bg-white/3 p-6 sm:p-8">
+        <div className="border-b border-white/10 pb-6">
+          <h2 className="text-3xl font-semibold text-white">1. 총계</h2>
+        </div>
+        <div className="mt-6 grid gap-4 md:grid-cols-2">
+          <article className="border border-white/10 bg-white/4 p-6">
+            <p className="text-sm text-white/60">총 투표자 수</p>
+            <p className="mt-3 text-4xl font-semibold text-white">
+              {view.summary.totalVoters}
+            </p>
+          </article>
+          <article className="border border-white/10 bg-white/4 p-6">
+            <p className="text-sm text-white/60">총 사진 출품자 수</p>
+            <p className="mt-3 text-4xl font-semibold text-white">
+              {view.summary.totalPhotoSubmitters}
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section className="border border-white/10 bg-white/3 p-6 sm:p-8">
+        <div className="border-b border-white/10 pb-6">
+          <h2 className="text-3xl font-semibold text-white">2. 투표</h2>
+        </div>
+        <div className="mt-6 grid gap-6 lg:grid-cols-2">
+          {voteAwards.map((award, index) => (
+            <article
+              key={award.slot}
+              className="overflow-hidden border border-white/10 bg-white/3"
+            >
+              {award.photo ? (
+                <div
+                  className={`flex h-80 items-center justify-center sm:h-96 ${RESULTS_IMAGE_BACKGROUND}`}
+                >
+                  <img
+                    src={award.photo.imageSrc}
+                    alt={award.photo.title}
+                    className="h-full w-auto max-w-full object-contain"
+                  />
+                </div>
+              ) : (
+                <div className={`aspect-16/10 ${RESULTS_IMAGE_BACKGROUND}`} />
+              )}
+              <div className="space-y-2 px-6 py-6">
+                <h3 className="flex items-center gap-1.5 text-3xl font-semibold text-white">
+                  <span>{medalForRank(index)}</span>
+                  <span>{award.winnerName}</span>
+                </h3>
+                <p className="text-base text-white/74">{award.scoreLabel}</p>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section className="border border-white/10 bg-white/3 p-6 sm:p-8">
+        <div className="border-b border-white/10 pb-6">
+          <h2 className="text-3xl font-semibold text-white">3. 퀴즈</h2>
+        </div>
+
+        {view.quizQuestions.length > 0 && quizAwardRows.length > 0 ? (
+          <div className="mt-6 overflow-x-auto">
+            <table className="min-w-full border-collapse text-left text-sm text-white">
+              <thead>
+                <tr className="border-b border-white/10">
+                  <th className="w-40 px-4 py-4 text-white/60"></th>
+                  {view.quizQuestions.map((question) => {
+                    const photo = photoById.get(question.photoId);
+                    return (
+                      <th key={question.id} className="min-w-40 px-3 py-4">
+                        {photo ? (
+                          <img
+                            src={photo.imageSrc}
+                            alt={photo.title}
+                            className="mx-auto block h-auto max-h-60 w-auto max-w-60 object-contain"
+                          />
+                        ) : (
+                          <div className="py-8 text-center text-white/40">-</div>
+                        )}
+                      </th>
+                    );
+                  })}
+                  <th className="w-32 px-4 py-4 text-right text-white/60">평균 오차</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="border-b border-white/10">
+                  <th className="px-4 py-4 font-medium text-white/72">정답</th>
+                  {view.quizQuestions.map((question) => (
+                    <td key={question.id} className="px-3 py-4 text-center text-white/86">
+                      {question.answerMm}mm
+                    </td>
+                  ))}
+                  <td className="px-4 py-4 text-right text-white/40">-</td>
+                </tr>
+
+                {quizAwardRows.map(({ award, ranking }, index) => (
+                  <tr key={award.slot} className="border-b border-white/10 last:border-b-0">
+                    <th className="px-4 py-4 align-top">
+                      <p className="mt-1 flex items-center gap-1.5 text-xl font-semibold text-white">
+                        <span>{medalForRank(index)}</span>
+                        <span>{award.winnerName}</span>
+                      </p>
+                    </th>
+                    {view.quizQuestions.map((question) => {
+                      const answer = ranking.answers.find(
+                        (entry) => entry.questionId === question.id,
+                      );
+                      return (
+                        <td key={question.id} className="px-3 py-4 text-center text-white/86">
+                          {formatQuizGuess(answer?.guessedMm ?? null)}
+                        </td>
+                      );
+                    })}
+                    <td className="px-4 py-4 text-right text-white/86">
+                      {formatAverageQuizError(
+                        ranking.totalError,
+                        view.quizQuestions.length,
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </article>
-      ))}
-    </section>
+        ) : (
+          <p className="mt-6 text-sm text-white/60">표시할 퀴즈 결과가 없습니다.</p>
+        )}
+      </section>
+
+      <ResultsPhotoCarousel
+        photos={view.photos}
+        title="4. 전체 사진"
+      />
+    </div>
   );
 }

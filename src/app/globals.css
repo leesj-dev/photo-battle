@@ -1,3 +1,4 @@
+@import url("https://cdn.jsdelivr.net/gh/wanteddev/wanted-sans@v1.0.1/packages/wanted-sans/fonts/webfonts/variable/split/WantedSansVariable.min.css");
 @import "tailwindcss";
 
 :root {
@@ -12,8 +13,8 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: "Pretendard Variable", "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
-  --font-display: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", "Noto Serif KR", serif;
+  --font-sans: "Wanted Sans Variable", "Wanted Sans", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  --font-display: "Wanted Sans Variable", "Wanted Sans", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
 }
 
 * {
@@ -27,7 +28,7 @@ html {
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: "Pretendard Variable", "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  font-family: "Wanted Sans Variable", "Wanted Sans", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
 }
 
 a,
@@ -43,7 +44,7 @@ select {
 }
 
 .display-copy {
-  font-family: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", "Noto Serif KR", serif;
+  font-family: "Wanted Sans Variable", "Wanted Sans", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
 }
 
 .eyebrow {
@@ -54,11 +55,12 @@ select {
 }
 
 .section-title {
-  font-family: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", "Noto Serif KR", serif;
+  font-family: "Wanted Sans Variable", "Wanted Sans", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
   font-size: clamp(2.4rem, 5vw, 4rem);
-  line-height: 0.96;
+  line-height: 1;
   letter-spacing: -0.03em;
   color: white;
+  font-weight: 600;
 }
 
 .body-copy {
@@ -66,57 +68,6 @@ select {
   font-size: 1rem;
   line-height: 1.9;
   color: rgba(245, 239, 229, 0.68);
-}
-
-.cta-primary,
-.cta-secondary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  border-radius: 9999px;
-  padding: 0.95rem 1.45rem;
-  font-size: 0.95rem;
-  font-weight: 600;
-  transition: 180ms ease;
-}
-
-.cta-primary {
-  background: var(--accent);
-  color: black;
-}
-
-.cta-primary:hover {
-  background: #f7ecd6;
-}
-
-.cta-secondary {
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.04);
-  color: white;
-}
-
-.cta-secondary:hover {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.cta-primary:disabled,
-.cta-secondary:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
-
-.field {
-  width: 100%;
-  border-radius: 1.2rem;
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.04);
-  padding: 0.95rem 1rem;
-  color: white;
-}
-
-.field::placeholder {
-  color: rgba(245, 239, 229, 0.3);
 }
 
 .grid-lines {

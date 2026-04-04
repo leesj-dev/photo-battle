@@ -2,38 +2,88 @@
 
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { DateTimePicker } from "@/components/ui/date-time-picker";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import type {
   AdminDashboardView,
+  AdminPhotoEntry,
   OutingSchedule,
   OutingSummary,
   PublishedResultsPayload,
+  ReviewStatus,
 } from "@/lib/types";
 
-const EMPTY_OUTING_FORM: OutingSchedule & {
+type OutingForm = OutingSchedule & {
   id?: string | null;
   slug?: string | null;
   title: string;
   description: string;
-} = {
-  id: null,
-  slug: "",
-  title: "",
-  description: "",
-  submissionStartAt: "",
-  submissionEndAt: "",
-  reviewStartAt: "",
-  reviewEndAt: "",
-  votingStartAt: "",
-  votingEndAt: "",
-  resultsStartAt: "",
-  resultsEndAt: "",
 };
 
-function outingToForm(outing: OutingSummary | null) {
+type ReviewDraft = Pick<
+  AdminPhotoEntry,
+  "reviewStatus" | "cropFree" | "quizCandidate"
+>;
+
+type PhotoSaveState = {
+  status: "idle" | "queued" | "saving" | "saved" | "error";
+  message?: string;
+};
+
+function createEmptyOutingForm(): OutingForm {
+  return {
+    id: null,
+    slug: "",
+    title: "",
+    description: "",
+    submissionStartAt: "",
+    reviewStartAt: "",
+    votingStartAt: "",
+    resultsStartAt: "",
+  };
+}
+
+function padDateTimePart(value: number) {
+  return String(value).padStart(2, "0");
+}
+
+function toDateTimeLocalValue(value: string | null | undefined) {
+  if (!value) {
+    return "";
+  }
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+
+  const year = date.getFullYear();
+  const month = padDateTimePart(date.getMonth() + 1);
+  const day = padDateTimePart(date.getDate());
+  const hours = padDateTimePart(date.getHours());
+  const minutes = padDateTimePart(date.getMinutes());
+
+  return `${year}-${month}-${day}T${hours}:${minutes}`;
+}
+
+function toIsoDateTime(value: string | null | undefined) {
+  return value ? new Date(value).toISOString() : null;
+}
+
+function outingToForm(outing: OutingSummary | null): OutingForm {
   if (!outing) {
-    return EMPTY_OUTING_FORM;
+    return createEmptyOutingForm();
   }
 
   return {
@@ -41,54 +91,224 @@ function outingToForm(outing: OutingSummary | null) {
     slug: outing.slug,
     title: outing.title,
     description: outing.description,
-    submissionStartAt: outing.submissionStartAt?.slice(0, 16) ?? "",
-    submissionEndAt: outing.submissionEndAt?.slice(0, 16) ?? "",
-    reviewStartAt: outing.reviewStartAt?.slice(0, 16) ?? "",
-    reviewEndAt: outing.reviewEndAt?.slice(0, 16) ?? "",
-    votingStartAt: outing.votingStartAt?.slice(0, 16) ?? "",
-    votingEndAt: outing.votingEndAt?.slice(0, 16) ?? "",
-    resultsStartAt: outing.resultsStartAt?.slice(0, 16) ?? "",
-    resultsEndAt: outing.resultsEndAt?.slice(0, 16) ?? "",
+    submissionStartAt: toDateTimeLocalValue(outing.submissionStartAt),
+    reviewStartAt: toDateTimeLocalValue(outing.reviewStartAt),
+    votingStartAt: toDateTimeLocalValue(outing.votingStartAt),
+    resultsStartAt: toDateTimeLocalValue(outing.resultsStartAt),
   };
 }
 
+function normalizeOutingForm(form: OutingForm) {
+  return {
+    id: form.id ?? null,
+    slug: form.slug?.trim() ?? "",
+    title: form.title.trim(),
+    description: form.description.trim(),
+    submissionStartAt: form.submissionStartAt || "",
+    reviewStartAt: form.reviewStartAt || "",
+    votingStartAt: form.votingStartAt || "",
+    resultsStartAt: form.resultsStartAt || "",
+  };
+}
+
+function createReviewDraft(photo: AdminPhotoEntry): ReviewDraft {
+  return {
+    reviewStatus: photo.reviewStatus,
+    cropFree: photo.cropFree,
+    quizCandidate: photo.quizCandidate,
+  };
+}
+
+function normalizeReviewDraft(draft: ReviewDraft): ReviewDraft {
+  if (draft.reviewStatus !== "approved" || !draft.cropFree) {
+    return {
+      ...draft,
+      quizCandidate: false,
+    };
+  }
+
+  return draft;
+}
+
+function areReviewDraftsEqual(a: ReviewDraft, b: ReviewDraft) {
+  return (
+    a.reviewStatus === b.reviewStatus &&
+    a.cropFree === b.cropFree &&
+    a.quizCandidate === b.quizCandidate
+  );
+}
+
+function formatAdminCapturedAt(value: string | null | undefined) {
+  if (!value) {
+    return "정보 없음";
+  }
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "정보 없음";
+  }
+
+  const year = date.getFullYear();
+  const month = padDateTimePart(date.getMonth() + 1);
+  const day = padDateTimePart(date.getDate());
+  const hours = padDateTimePart(date.getHours());
+  const minutes = padDateTimePart(date.getMinutes());
+
+  return `${year}-${month}-${day} ${hours}:${minutes}`;
+}
+
+function normalizeAdminFocalLabel(value: string | null | undefined) {
+  if (!value) {
+    return "정보 없음";
+  }
+
+  return value.replace(/\s*eq$/i, "").trim() || "정보 없음";
+}
+
+function shouldHandleReviewNavigationKey(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) {
+    return true;
+  }
+
+  return !target.closest(
+    [
+      "input",
+      "textarea",
+      "select",
+      "[contenteditable='true']",
+      "[role='listbox']",
+      "[role='dialog']",
+      "[data-slot='select-trigger']",
+      "[data-slot='select-content']",
+      "[data-slot='popover-content']",
+    ].join(", "),
+  );
+}
+
 export function AdminDashboard({ view }: { view: AdminDashboardView }) {
+  const initialOutingForm = outingToForm(view.activeOuting ?? view.outings[0] ?? null);
+  const initialSavedActiveOutingId =
+    view.settings.activeOutingId ?? view.activeOuting?.id ?? "";
+  const [photos, setPhotos] = useState(() => view.photos);
+  const [activePhotoIndex, setActivePhotoIndex] = useState(0);
   const [activeOutingId, setActiveOutingId] = useState(
-    view.settings.activeOutingId ?? view.activeOuting?.id ?? "",
+    initialSavedActiveOutingId,
   );
-  const [notices, setNotices] = useState(view.settings.notices.join("\n"));
-  const [outingForm, setOutingForm] = useState(
-    outingToForm(view.activeOuting ?? view.outings[0] ?? null),
-  );
-  const [selectedQuiz, setSelectedQuiz] = useState(
-    view.quizQuestions.map((question) => question.photoId),
+  const [outingForm, setOutingForm] = useState(initialOutingForm);
+  const [savedOutingForm, setSavedOutingForm] = useState(initialOutingForm);
+  const [savedActiveOutingId, setSavedActiveOutingId] = useState(
+    initialSavedActiveOutingId,
   );
   const [preview, setPreview] = useState<PublishedResultsPayload | null>(
     view.preparedResults,
   );
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
-
-  const approvedCropFree = useMemo(
-    () =>
-      view.photos.filter(
-        (photo) => photo.reviewStatus === "approved" && photo.cropFree,
-      ),
-    [view.photos],
+  const [photoSaveStates, setPhotoSaveStates] = useState<
+    Record<string, PhotoSaveState>
+  >(() =>
+    Object.fromEntries(view.photos.map((photo) => [photo.id, { status: "idle" }])),
   );
+  const activePhotoIndexRef = useRef(0);
+  const reviewStripRef = useRef<HTMLDivElement | null>(null);
+  const reviewInFlightRef = useRef<Record<string, boolean>>({});
+  const reviewQueuedRef = useRef<Record<string, ReviewDraft | null>>({});
+  const previewRefreshInFlightRef = useRef(false);
+  const previewRefreshQueuedRef = useRef(false);
+  const persistedReviewRef = useRef<Record<string, ReviewDraft>>(
+    Object.fromEntries(
+      view.photos.map((photo) => [photo.id, createReviewDraft(photo)]),
+    ),
+  );
+
+  const reviewCounts = useMemo(
+    () => ({
+      pending: photos.filter((photo) => photo.reviewStatus === "pending").length,
+      approved: photos.filter((photo) => photo.reviewStatus === "approved").length,
+      rejected: photos.filter((photo) => photo.reviewStatus === "rejected").length,
+    }),
+    [photos],
+  );
+  const hasOutingChanges =
+    JSON.stringify(normalizeOutingForm(outingForm)) !==
+    JSON.stringify(normalizeOutingForm(savedOutingForm));
+  const hasActiveOutingChange = activeOutingId !== savedActiveOutingId;
+  const hasPendingSettingsChange = hasOutingChanges || hasActiveOutingChange;
+  const activePhoto = photos[activePhotoIndex] ?? photos[0] ?? null;
+
+  useEffect(() => {
+    setActivePhotoIndex((current) =>
+      photos.length === 0 ? 0 : Math.min(current, photos.length - 1),
+    );
+  }, [photos.length]);
+
+  useEffect(() => {
+    activePhotoIndexRef.current = activePhotoIndex;
+  }, [activePhotoIndex]);
+
+  useEffect(() => {
+    function handleWindowKeyDown(event: KeyboardEvent) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+        return;
+      }
+
+      if (!shouldHandleReviewNavigationKey(event.target) || photos.length <= 1) {
+        return;
+      }
+
+      const direction =
+        event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+      if (direction === 0) {
+        return;
+      }
+
+      const nextIndex = activePhotoIndexRef.current + direction;
+      if (nextIndex < 0 || nextIndex >= photos.length) {
+        return;
+      }
+
+      event.preventDefault();
+      activePhotoIndexRef.current = nextIndex;
+      setActivePhotoIndex(nextIndex);
+
+      const nextItem = reviewStripRef.current?.children.item(nextIndex);
+      if (nextItem instanceof HTMLElement) {
+        nextItem.scrollIntoView({
+          behavior: "smooth",
+          block: "nearest",
+          inline: "center",
+        });
+      }
+    }
+
+    window.addEventListener("keydown", handleWindowKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleWindowKeyDown);
+    };
+  }, [photos.length]);
 
   function switchOuting(value: string) {
     setActiveOutingId(value);
     if (value === "__new__") {
-      setOutingForm(EMPTY_OUTING_FORM);
+      const emptyForm = createEmptyOutingForm();
+      setOutingForm(emptyForm);
+      setSavedOutingForm(emptyForm);
       return;
     }
 
     const target = view.outings.find((outing) => outing.id === value) ?? null;
-    setOutingForm(outingToForm(target));
+    const nextForm = outingToForm(target);
+    setOutingForm(nextForm);
+    setSavedOutingForm(nextForm);
   }
 
   function saveSettings() {
+    if (!outingForm.title.trim()) {
+      setMessage("출사 이름을 입력한 뒤 저장해 주세요.");
+      return;
+    }
+
     startTransition(async () => {
       try {
         setMessage(null);
@@ -98,46 +318,41 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
           body: JSON.stringify({
             activeOutingId:
               activeOutingId === "__new__" ? null : activeOutingId || null,
-            notices: notices
-              .split("\n")
-              .map((entry) => entry.trim())
-              .filter(Boolean),
             outing: {
               ...outingForm,
-              submissionStartAt: outingForm.submissionStartAt
-                ? new Date(outingForm.submissionStartAt).toISOString()
-                : null,
-              submissionEndAt: outingForm.submissionEndAt
-                ? new Date(outingForm.submissionEndAt).toISOString()
-                : null,
-              reviewStartAt: outingForm.reviewStartAt
-                ? new Date(outingForm.reviewStartAt).toISOString()
-                : null,
-              reviewEndAt: outingForm.reviewEndAt
-                ? new Date(outingForm.reviewEndAt).toISOString()
-                : null,
-              votingStartAt: outingForm.votingStartAt
-                ? new Date(outingForm.votingStartAt).toISOString()
-                : null,
-              votingEndAt: outingForm.votingEndAt
-                ? new Date(outingForm.votingEndAt).toISOString()
-                : null,
-              resultsStartAt: outingForm.resultsStartAt
-                ? new Date(outingForm.resultsStartAt).toISOString()
-                : null,
-              resultsEndAt: outingForm.resultsEndAt
-                ? new Date(outingForm.resultsEndAt).toISOString()
-                : null,
+              title: outingForm.title.trim(),
+              slug: outingForm.slug?.trim() ?? "",
+              submissionStartAt: toIsoDateTime(outingForm.submissionStartAt),
+              reviewStartAt: toIsoDateTime(outingForm.reviewStartAt),
+              votingStartAt: toIsoDateTime(outingForm.votingStartAt),
+              resultsStartAt: toIsoDateTime(outingForm.resultsStartAt),
             },
           }),
         });
-        const data = (await response.json()) as { error?: string };
+        const data = (await response.json()) as {
+          error?: string;
+          outingId?: string;
+        };
         if (!response.ok) {
           throw new Error(data.error ?? "출사 설정 저장에 실패했습니다.");
         }
-        setMessage(
-          "출사와 phase 일정을 저장했습니다. 새로고침하면 자동 phase 계산이 즉시 반영됩니다.",
-        );
+        const persistedOutingId = data.outingId ?? outingForm.id ?? null;
+        const nextActiveOutingId =
+          activeOutingId === "__new__"
+            ? (persistedOutingId ?? "")
+            : activeOutingId || persistedOutingId || "";
+        const nextOutingForm: OutingForm = {
+          ...outingForm,
+          id: persistedOutingId,
+          title: outingForm.title.trim(),
+          slug: outingForm.slug?.trim() ?? "",
+          description: outingForm.description.trim(),
+        };
+
+        setActiveOutingId(nextActiveOutingId);
+        setOutingForm(nextOutingForm);
+        setSavedOutingForm(nextOutingForm);
+        setSavedActiveOutingId(nextActiveOutingId);
       } catch (error) {
         setMessage(
           error instanceof Error
@@ -148,82 +363,194 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
     });
   }
 
-  function saveReview(
-    photoId: string,
-    payload: {
-      reviewStatus: string;
-      cropFree: boolean;
-      quizCandidate: boolean;
-    },
-  ) {
+  function deleteCurrentOuting() {
+    if (!outingForm.id) {
+      return;
+    }
+
+    const label = outingForm.title || outingForm.slug || "이 출사";
+    if (
+      !window.confirm(
+        `${label} 출사를 삭제합니다. 제출 사진, 검수 상태, 투표, 퀴즈, 결과 데이터도 함께 삭제됩니다.`,
+      )
+    ) {
+      return;
+    }
+
     startTransition(async () => {
       try {
         setMessage(null);
-        const response = await fetch("/api/admin/review/photo", {
+        const response = await fetch("/api/admin/outings/delete", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ photoId, ...payload }),
+          body: JSON.stringify({ outingId: outingForm.id }),
         });
         const data = (await response.json()) as { error?: string };
         if (!response.ok) {
-          throw new Error(data.error ?? "검수 저장에 실패했습니다.");
+          throw new Error(data.error ?? "출사 삭제에 실패했습니다.");
         }
-        setMessage(
-          "사진 검수 상태를 저장했습니다. 새로고침하면 최신 목록을 다시 읽습니다.",
-        );
+
+        window.location.assign("/admin");
       } catch (error) {
         setMessage(
+          error instanceof Error ? error.message : "출사 삭제에 실패했습니다.",
+        );
+      }
+    });
+  }
+
+  function setPhotoSaveState(photoId: string, nextState: PhotoSaveState) {
+    setPhotoSaveStates((current) => ({
+      ...current,
+      [photoId]: nextState,
+    }));
+  }
+
+  async function flushQueuedPhotoSave(photoId: string) {
+    if (reviewInFlightRef.current[photoId]) {
+      return;
+    }
+
+    const queuedDraft = reviewQueuedRef.current[photoId];
+    if (!queuedDraft) {
+      return;
+    }
+
+    reviewQueuedRef.current[photoId] = null;
+    if (areReviewDraftsEqual(queuedDraft, persistedReviewRef.current[photoId])) {
+      setPhotoSaveState(photoId, { status: "saved", message: "저장됨" });
+      return;
+    }
+
+    reviewInFlightRef.current[photoId] = true;
+    setPhotoSaveState(photoId, { status: "saving", message: "저장 중..." });
+
+    try {
+      const response = await fetch("/api/admin/review/photo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ photoId, ...queuedDraft }),
+      });
+      const data = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error ?? "검수 저장에 실패했습니다.");
+      }
+
+      persistedReviewRef.current[photoId] = queuedDraft;
+      setPhotoSaveState(photoId, { status: "saved", message: "자동 저장됨" });
+      void refreshPreparedResults({ silent: true });
+    } catch (error) {
+      setPhotoSaveState(photoId, {
+        status: "error",
+        message:
           error instanceof Error ? error.message : "검수 저장에 실패했습니다.",
-        );
-      }
-    });
+      });
+    } finally {
+      reviewInFlightRef.current[photoId] = false;
+    }
+
+    if (reviewQueuedRef.current[photoId]) {
+      void flushQueuedPhotoSave(photoId);
+    }
   }
 
-  function saveQuizSelection() {
-    startTransition(async () => {
-      try {
-        setMessage(null);
-        const response = await fetch("/api/admin/quiz/select", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ photoIds: selectedQuiz }),
-        });
-        const data = (await response.json()) as { error?: string };
-        if (!response.ok) {
-          throw new Error(data.error ?? "퀴즈 사진 선택 저장에 실패했습니다.");
+  function updatePhotoReviewDraft(
+    photoId: string,
+    patch: Partial<ReviewDraft>,
+  ) {
+    let nextDraft: ReviewDraft | null = null;
+
+    setPhotos((current) =>
+      current.map((photo) => {
+        if (photo.id !== photoId) {
+          return photo;
         }
-        setMessage("현재 활성 출사 기준으로 퀴즈 사진 3장을 저장했습니다.");
-      } catch (error) {
-        setMessage(
-          error instanceof Error
-            ? error.message
-            : "퀴즈 사진 저장에 실패했습니다.",
-        );
-      }
-    });
-  }
 
-  function prepareResults() {
-    startTransition(async () => {
-      try {
-        setMessage(null);
-        const response = await fetch("/api/admin/results/prepare", {
-          method: "POST",
+        const normalizedDraft = normalizeReviewDraft({
+          ...createReviewDraft(photo),
+          ...patch,
         });
-        const data = (await response.json()) as PublishedResultsPayload & {
-          error?: string;
+        nextDraft = normalizedDraft;
+        return {
+          ...photo,
+          ...normalizedDraft,
         };
-        if (!response.ok) {
-          throw new Error(data.error ?? "결과 집계에 실패했습니다.");
-        }
-        setPreview(data);
-        setMessage("현재 활성 출사 기준으로 집계 미리보기를 생성했습니다.");
-      } catch (error) {
-        setMessage(
-          error instanceof Error ? error.message : "결과 집계에 실패했습니다.",
-        );
-      }
+      }),
+    );
+
+    if (!nextDraft) {
+      return;
+    }
+
+    reviewQueuedRef.current[photoId] = nextDraft;
+    setPhotoSaveState(photoId, {
+      status: reviewInFlightRef.current[photoId] ? "queued" : "saving",
+      message: reviewInFlightRef.current[photoId]
+        ? "변경 반영 대기 중..."
+        : "저장 중...",
     });
+    void flushQueuedPhotoSave(photoId);
+  }
+
+  function focusPhoto(index: number) {
+    setActivePhotoIndex(index);
+    const nextItem = reviewStripRef.current?.children.item(index);
+    if (nextItem instanceof HTMLElement) {
+      nextItem.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+        inline: "center",
+      });
+    }
+  }
+
+  function moveActivePhoto(direction: -1 | 1) {
+    const nextIndex = activePhotoIndex + direction;
+    if (nextIndex < 0 || nextIndex >= photos.length) {
+      return;
+    }
+
+    focusPhoto(nextIndex);
+  }
+
+  async function refreshPreparedResults(options?: { silent?: boolean }) {
+    if (previewRefreshInFlightRef.current) {
+      previewRefreshQueuedRef.current = true;
+      return;
+    }
+
+    previewRefreshInFlightRef.current = true;
+
+    try {
+      const response = await fetch("/api/admin/results/prepare", {
+        method: "POST",
+      });
+      const data = (await response.json()) as PublishedResultsPayload & {
+        error?: string;
+      };
+      if (!response.ok) {
+        throw new Error(data.error ?? "결과 집계에 실패했습니다.");
+      }
+      setPreview(data);
+      setPreviewError(null);
+      if (!options?.silent) {
+        setMessage("현재 출사 기준 집계 결과를 갱신했습니다.");
+      }
+    } catch (error) {
+      const nextError =
+        error instanceof Error ? error.message : "결과 집계에 실패했습니다.";
+      setPreviewError(nextError);
+      if (!options?.silent) {
+        setMessage(nextError);
+      }
+    } finally {
+      previewRefreshInFlightRef.current = false;
+    }
+
+    if (previewRefreshQueuedRef.current) {
+      previewRefreshQueuedRef.current = false;
+      void refreshPreparedResults({ silent: true });
+    }
   }
 
   function publishResults() {
@@ -240,7 +567,8 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
           throw new Error(data.error ?? "결과 공개에 실패했습니다.");
         }
         setPreview(data);
-        setMessage("현재 활성 출사 결과를 공개용 스냅샷으로 저장했습니다.");
+        setPreviewError(null);
+        setMessage("결과가 공개되었습니다.");
       } catch (error) {
         setMessage(
           error instanceof Error ? error.message : "결과 공개에 실패했습니다.",
@@ -252,26 +580,28 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
   return (
     <div className="grid gap-10">
       <section className="grid gap-8 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <article className="rounded-[32px] border border-white/10 bg-white/[0.03] p-6">
-          <p className="eyebrow">Outings</p>
-          <h2 className="mt-3 text-3xl font-semibold text-white">
-            활성 출사와 자동 phase 일정
+        <article className="rounded-4xl border border-white/10 bg-white/3 p-6">
+          <h2 className="text-3xl font-semibold text-white">
+            현재 출사
           </h2>
           <div className="mt-6 grid gap-4">
             <label className="grid gap-2">
-              <span className="text-sm text-white/62">현재 전면에 노출할 출사</span>
-              <select
-                className="field"
+              <Select
                 value={activeOutingId || ""}
-                onChange={(event) => switchOuting(event.target.value)}
+                onValueChange={switchOuting}
               >
-                {view.outings.map((outing) => (
-                  <option key={outing.id} value={outing.id}>
-                    {outing.title} · {outing.slug}
-                  </option>
-                ))}
-                <option value="__new__">새 출사 만들기</option>
-              </select>
+                <SelectTrigger>
+                  <SelectValue placeholder="출사를 선택하세요" />
+                </SelectTrigger>
+                <SelectContent>
+                  {view.outings.map((outing) => (
+                    <SelectItem key={outing.id} value={outing.id}>
+                      {outing.title} · {outing.slug}
+                    </SelectItem>
+                  ))}
+                  <SelectItem value="__new__">새 출사 만들기</SelectItem>
+                </SelectContent>
+              </Select>
             </label>
             {view.activeOuting ? (
               <div className="rounded-[22px] border border-white/8 bg-black/30 px-4 py-4 text-sm text-white/68">
@@ -281,23 +611,15 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
                 </p>
               </div>
             ) : null}
-            <textarea
-              className="field min-h-44 resize-y"
-              value={notices}
-              onChange={(event) => setNotices(event.target.value)}
-              placeholder="공지사항은 줄바꿈 기준으로 나뉩니다."
-            />
           </div>
         </article>
 
-        <article className="rounded-[32px] border border-white/10 bg-white/[0.03] p-6">
-          <p className="eyebrow">Schedule Editor</p>
-          <h2 className="mt-3 text-3xl font-semibold text-white">
-            출사 항목과 phase 기간
+        <article className="rounded-4xl border border-white/10 bg-white/3 p-6">
+          <h2 className="text-3xl font-semibold text-white">
+            출사 정보
           </h2>
           <div className="mt-6 grid gap-4">
-            <input
-              className="field"
+            <Input
               value={outingForm.title}
               onChange={(event) =>
                 setOutingForm((current) => ({
@@ -307,8 +629,7 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
               }
               placeholder="출사 이름"
             />
-            <input
-              className="field"
+            <Input
               value={outingForm.slug ?? ""}
               onChange={(event) =>
                 setOutingForm((current) => ({
@@ -318,37 +639,37 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
               }
               placeholder="slug (비우면 이름으로 자동 생성)"
             />
-            <textarea
-              className="field min-h-24 resize-y"
-              value={outingForm.description}
-              onChange={(event) =>
-                setOutingForm((current) => ({
-                  ...current,
-                  description: event.target.value,
-                }))
-              }
-              placeholder="출사 설명"
-            />
             <PhaseDateGrid outingForm={outingForm} setOutingForm={setOutingForm} />
             <div className="flex flex-wrap gap-3">
-              <button
+              <Button
                 type="button"
-                className="cta-primary"
-                disabled={isPending || !outingForm.title}
+                disabled={isPending || !hasPendingSettingsChange}
                 onClick={saveSettings}
               >
-                출사/일정 저장
-              </button>
-              <button
+                저장
+              </Button>
+              <Button
                 type="button"
-                className="cta-secondary"
+                variant="secondary"
                 onClick={() => {
                   setActiveOutingId("__new__");
-                  setOutingForm(EMPTY_OUTING_FORM);
+                  const emptyForm = createEmptyOutingForm();
+                  setOutingForm(emptyForm);
+                  setSavedOutingForm(emptyForm);
                 }}
               >
-                새 출사 폼 비우기
-              </button>
+                비우기
+              </Button>
+              {outingForm.id ? (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={isPending}
+                  onClick={deleteCurrentOuting}
+                >
+                  삭제
+                </Button>
+              ) : null}
             </div>
           </div>
         </article>
@@ -356,117 +677,179 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
 
       <section className="grid gap-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="eyebrow">Review Queue</p>
-            <h2 className="mt-3 text-3xl font-semibold text-white">
-              활성 출사 사진 검수
-            </h2>
+          <h2 className="text-3xl font-semibold text-white">
+            출사 사진 검수
+          </h2>
+        </div>
+
+        <article className="overflow-hidden rounded-b-4xl border border-white/10 bg-white/3">
+          <div className="grid gap-0">
+            <div className="bg-black">
+              {activePhoto ? (
+                <>
+                  <div className="flex h-120 items-center justify-center bg-[#767676] px-2 py-2 sm:h-160 sm:px-3 sm:py-3">
+                    <img
+                      src={activePhoto.originalPreviewUrl}
+                      alt={activePhoto.originalFilename}
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/8 px-4 py-4 text-sm text-white/62 sm:px-6">
+                    <div className="flex flex-wrap gap-3">
+                      <span>
+                        사진 {activePhotoIndex + 1} / {photos.length}
+                      </span>
+                      <span>대기 {reviewCounts.pending}</span>
+                      <span>승인 {reviewCounts.approved}</span>
+                      <span>반려 {reviewCounts.rejected}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="rounded-full text-white/72 hover:text-white"
+                        onClick={() => moveActivePhoto(-1)}
+                        disabled={photos.length === 0 || activePhotoIndex === 0}
+                      >
+                        ←
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="rounded-full text-white/72 hover:text-white"
+                        onClick={() => moveActivePhoto(1)}
+                        disabled={
+                          photos.length === 0 || activePhotoIndex === photos.length - 1
+                        }
+                      >
+                        →
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="flex h-120 items-center justify-center px-6 text-center text-sm text-white/52 sm:h-160">
+                  현재 활성 출사에 검수할 사진이 없습니다.
+                </div>
+              )}
+            </div>
+
+            <div className="grid content-start gap-5 border-t border-white/8 p-5 sm:p-6">
+              {activePhoto ? (
+                <PhotoReviewInspector
+                  photo={activePhoto}
+                  onReviewStatusChange={(reviewStatus) =>
+                    updatePhotoReviewDraft(activePhoto.id, { reviewStatus })
+                  }
+                  onCropFreeChange={(cropFree) =>
+                    updatePhotoReviewDraft(activePhoto.id, { cropFree })
+                  }
+                  onQuizCandidateChange={(quizCandidate) =>
+                    updatePhotoReviewDraft(activePhoto.id, { quizCandidate })
+                  }
+                />
+              ) : null}
+            </div>
           </div>
-          <div className="flex gap-3">
-            <button
+
+          {photos.length > 0 ? (
+            <div className="border-t border-white/8 px-4 py-4 sm:px-6">
+              <div
+                ref={reviewStripRef}
+                className="flex min-w-0 gap-3 overflow-x-auto scroll-smooth"
+              >
+                {photos.map((photo, index) => {
+                  const saveState = photoSaveStates[photo.id]?.status ?? "idle";
+                  const isActive = index === activePhotoIndex;
+                  return (
+                    <button
+                      key={photo.id}
+                      type="button"
+                      onClick={() => focusPhoto(index)}
+                      className={`relative shrink-0 overflow-hidden rounded-[1.4rem] border text-left transition ${isActive
+                        ? "border-white/40"
+                        : photo.reviewStatus === "approved"
+                          ? "border-emerald-200/30"
+                          : photo.reviewStatus === "rejected"
+                            ? "border-rose-200/30"
+                            : "border-white/10"
+                        }`}
+                    >
+                      <img
+                        src={photo.originalPreviewUrl}
+                        alt={photo.originalFilename}
+                        className="h-28 w-40 object-cover sm:h-32 sm:w-48"
+                      />
+                      <div className="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/90 to-transparent px-3 py-2">
+                        <p className="truncate text-sm font-medium text-white">
+                          {photo.name}
+                        </p>
+                        <p className="mt-1 text-[11px] text-white/68">
+                          {photo.quizCandidate ? "퀴즈 후보" : ""}
+                          {saveState === "saving" ? " · 저장 중" : ""}
+                          {saveState === "queued" ? " · 반영 대기" : ""}
+                          {saveState === "error" ? " · 저장 실패" : ""}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+        </article>
+      </section>
+
+      <section className="rounded-4xl border border-white/10 bg-white/3 p-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <h2 className="mt-3 text-3xl font-semibold text-white">
+            결과 확인
+          </h2>
+          <div className="flex flex-wrap items-center gap-3">
+            {preview ? (
+              <p className="text-sm text-white/56">
+                최근 집계 {formatAdminCapturedAt(preview.generatedAt)}
+              </p>
+            ) : null}
+            <Button
               type="button"
-              className="cta-secondary"
-              disabled={isPending}
-              onClick={prepareResults}
-            >
-              결과 미리보기
-            </button>
-            <button
-              type="button"
-              className="cta-primary"
               disabled={isPending}
               onClick={publishResults}
             >
               결과 Publish
-            </button>
+            </Button>
           </div>
         </div>
 
-        <article className="rounded-[32px] border border-white/10 bg-white/[0.03] p-6">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <p className="eyebrow">Quiz</p>
-              <h2 className="mt-3 text-3xl font-semibold text-white">
-                퀴즈 사진 3장 고정
-              </h2>
-            </div>
-            <button
-              type="button"
-              className="cta-secondary"
-              disabled={isPending}
-              onClick={saveQuizSelection}
-            >
-              퀴즈 선택 저장
-            </button>
-          </div>
-          <div className="mt-6 grid gap-3">
-            {approvedCropFree.length === 0 ? (
-              <p className="text-sm text-white/58">
-                승인 + 크롭없음 사진이 아직 없습니다.
-              </p>
-            ) : (
-              approvedCropFree.map((photo) => {
-                const checked = selectedQuiz.includes(photo.id);
-                return (
-                  <label
-                    key={photo.id}
-                    className="flex items-center justify-between gap-4 rounded-[20px] border border-white/8 bg-black/30 px-4 py-3"
-                  >
-                    <div>
-                      <p className="text-sm font-medium text-white">{photo.name}</p>
-                      <p className="text-sm text-white/54">
-                        {photo.originalFilename} · {photo.focalLabel}
-                      </p>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() =>
-                        setSelectedQuiz((current) =>
-                          checked
-                            ? current.filter((id) => id !== photo.id)
-                            : current.length >= 3
-                              ? current
-                              : [...current, photo.id],
-                        )
-                      }
-                    />
-                  </label>
-                );
-              })
-            )}
-          </div>
-        </article>
-
-        {view.photos.map((photo) => (
-          <PhotoReviewCard key={photo.id} photo={photo} onSave={saveReview} />
-        ))}
-      </section>
-
-      {preview ? (
-        <section className="rounded-[32px] border border-white/10 bg-white/[0.03] p-6">
-          <p className="eyebrow">Prepared Results</p>
+        {preview ? (
           <div className="mt-6 grid gap-4 lg:grid-cols-2">
             {preview.awards.map((award) => (
               <article
                 key={award.slot}
-                className="rounded-[24px] border border-white/8 bg-black/30 p-5"
+                className="rounded-3xl border border-white/8 bg-black/30 p-5"
               >
-                <p className="text-xs uppercase tracking-[0.24em] text-white/42">
+                <p className="text-xs uppercase tracking-widest text-white/42">
                   {award.title}
                 </p>
-                <p className="mt-3 text-2xl font-semibold text-white">
+                <p className="mt-1 text-2xl font-semibold text-white">
                   {award.winnerName}
-                </p>
-                <p className="mt-2 text-sm text-white/56">
-                  {award.winnerStudentId}
                 </p>
                 <p className="mt-4 text-sm text-white/72">{award.scoreLabel}</p>
               </article>
             ))}
           </div>
-        </section>
-      ) : null}
+        ) : (
+          <p className="mt-6 text-sm text-white/62">
+            아직 집계할 결과가 없습니다.
+          </p>
+        )}
+
+        {previewError ? (
+          <p className="mt-4 text-sm text-amber-200/74">{previewError}</p>
+        ) : null}
+      </section>
 
       {message ? <p className="text-sm text-white/72">{message}</p> : null}
       {view.issues.length > 0 ? (
@@ -486,36 +869,30 @@ function PhaseDateGrid({
   outingForm,
   setOutingForm,
 }: {
-  outingForm: typeof EMPTY_OUTING_FORM;
-  setOutingForm: React.Dispatch<React.SetStateAction<typeof EMPTY_OUTING_FORM>>;
+  outingForm: OutingForm;
+  setOutingForm: React.Dispatch<React.SetStateAction<OutingForm>>;
 }) {
   const fields: Array<{
     key: keyof OutingSchedule;
     label: string;
   }> = [
-    { key: "submissionStartAt", label: "제출 시작" },
-    { key: "submissionEndAt", label: "제출 종료" },
-    { key: "reviewStartAt", label: "검수 시작" },
-    { key: "reviewEndAt", label: "검수 종료" },
-    { key: "votingStartAt", label: "투표 시작" },
-    { key: "votingEndAt", label: "투표 종료" },
-    { key: "resultsStartAt", label: "결과 시작" },
-    { key: "resultsEndAt", label: "결과 종료" },
-  ];
+      { key: "submissionStartAt", label: "제출 시작" },
+      { key: "reviewStartAt", label: "검수 시작" },
+      { key: "votingStartAt", label: "투표 시작" },
+      { key: "resultsStartAt", label: "결과 시작" },
+    ];
 
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       {fields.map((field) => (
         <label key={field.key} className="grid gap-2">
           <span className="text-sm text-white/62">{field.label}</span>
-          <input
-            className="field"
-            type="datetime-local"
+          <DateTimePicker
             value={(outingForm[field.key] as string) || ""}
-            onChange={(event) =>
+            onChange={(value) =>
               setOutingForm((current) => ({
                 ...current,
-                [field.key]: event.target.value,
+                [field.key]: value,
               }))
             }
           />
@@ -525,87 +902,115 @@ function PhaseDateGrid({
   );
 }
 
-function PhotoReviewCard({
+function PhotoReviewInspector({
   photo,
-  onSave,
+  onReviewStatusChange,
+  onCropFreeChange,
+  onQuizCandidateChange,
 }: {
   photo: AdminDashboardView["photos"][number];
-  onSave: (
-    photoId: string,
-    payload: { reviewStatus: string; cropFree: boolean; quizCandidate: boolean },
-  ) => void;
+  onReviewStatusChange: (reviewStatus: ReviewStatus) => void;
+  onCropFreeChange: (cropFree: boolean) => void;
+  onQuizCandidateChange: (quizCandidate: boolean) => void;
 }) {
-  const [reviewStatus, setReviewStatus] = useState(photo.reviewStatus);
-  const [cropFree, setCropFree] = useState(photo.cropFree);
-  const [quizCandidate, setQuizCandidate] = useState(photo.quizCandidate);
+  const specs = buildPhotoSpecs(photo);
+  const quizCandidateLocked =
+    photo.reviewStatus !== "approved" || !photo.cropFree;
 
   return (
-    <article className="grid gap-5 rounded-[32px] border border-white/10 bg-white/[0.03] p-5 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <img
-          src={photo.originalPreviewUrl}
-          alt={photo.originalFilename}
-          className="aspect-[4/3] w-full rounded-[24px] object-cover"
-        />
-        <img
-          src={photo.publicPreviewUrl}
-          alt={`${photo.originalFilename} public`}
-          className="aspect-[4/3] w-full rounded-[24px] object-cover"
-        />
-      </div>
-      <div className="grid gap-4">
-        <div>
-          <p className="text-xs uppercase tracking-[0.24em] text-white/42">
-            {photo.studentId}
-          </p>
-          <h3 className="mt-2 text-2xl font-semibold text-white">{photo.name}</h3>
-          <p className="mt-2 text-sm text-white/56">
-            {photo.originalFilename} · {photo.cameraLabel} · {photo.focalLabel}
+    <>
+      <div>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-xs uppercase tracking-widest text-white/80">
+              {photo.studentId}
+            </p>
+            <h3 className="text-2xl font-semibold text-white">{photo.name}</h3>
+          </div>
+          <p className="text-sm text-white/56">
+            {formatAdminCapturedAt(photo.capturedAt)} · {photo.fileSizeLabel}
           </p>
         </div>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <select
-            className="field"
-            value={reviewStatus}
-            onChange={(e) =>
-              setReviewStatus(e.target.value as typeof reviewStatus)
-            }
-          >
-            <option value="pending">pending</option>
-            <option value="approved">approved</option>
-            <option value="rejected">rejected</option>
-          </select>
-          <label className="flex items-center gap-3 rounded-[18px] border border-white/8 px-4 py-3 text-sm text-white/74">
-            <input
-              type="checkbox"
-              checked={cropFree}
-              onChange={(e) => setCropFree(e.target.checked)}
+        <div className="mt-4 grid gap-2 grid-cols-2 lg:grid-cols-4">
+          <InlineSpec label="카메라" value={specs.camera} />
+          <InlineSpec label="렌즈" value={specs.lens} />
+          <InlineSpec label="환산화각" value={specs.focal} />
+          <InlineSpec label="해상도" value={photo.resolutionLabel} />
+        </div>
+      </div>
+
+      <div className="grid gap-3">
+        <div className="flex flex-wrap gap-3">
+          <div className="w-full sm:w-52">
+            <Select
+              value={photo.reviewStatus}
+              onValueChange={(value) => onReviewStatusChange(value as ReviewStatus)}
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="검수 상태" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="pending">대기</SelectItem>
+                <SelectItem value="approved">승인</SelectItem>
+                <SelectItem value="rejected">반려</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <label className="flex w-full items-center gap-3 rounded-[18px] border border-white/8 px-4 py-3 text-sm text-white/74 sm:w-52">
+            <Checkbox
+              checked={photo.cropFree}
+              onCheckedChange={(checked) => onCropFreeChange(checked === true)}
             />
             크롭 없음
           </label>
-          <label className="flex items-center gap-3 rounded-[18px] border border-white/8 px-4 py-3 text-sm text-white/74">
-            <input
-              type="checkbox"
-              checked={quizCandidate}
-              onChange={(e) => setQuizCandidate(e.target.checked)}
+          <label
+            className={`flex w-full items-center gap-3 rounded-[18px] border border-white/8 px-4 py-3 text-sm sm:w-52 ${quizCandidateLocked ? "text-white/38" : "text-white/74"
+              }`}
+          >
+            <Checkbox
+              checked={photo.quizCandidate}
+              disabled={quizCandidateLocked}
+              onCheckedChange={(checked) =>
+                onQuizCandidateChange(checked === true)
+              }
             />
             퀴즈 후보
           </label>
         </div>
-        <button
-          type="button"
-          className="cta-secondary w-fit"
-          onClick={() =>
-            onSave(photo.id, {
-              reviewStatus,
-              cropFree,
-              quizCandidate,
-            })
-          }
-        >
-          검수 저장
-        </button>
       </div>
-    </article>
+    </>
+  );
+}
+
+function buildPhotoSpecs(photo: AdminDashboardView["photos"][number]) {
+  const fallbackParts = photo.cameraLabel
+    .split("/")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const fallbackCamera =
+    fallbackParts.length >= 2 ? fallbackParts.slice(0, -1).join(" ") : null;
+  const fallbackLens = fallbackParts.length >= 2 ? fallbackParts.at(-1) : null;
+
+  return {
+    camera:
+      (fallbackCamera && fallbackCamera !== "메타데이터 없음"
+        ? fallbackCamera
+        : photo.cameraModelLabel) || "정보 없음",
+    lens:
+      (fallbackLens && fallbackLens !== "메타데이터 없음"
+        ? fallbackLens
+        : photo.lensLabel) || "정보 없음",
+    focal: normalizeAdminFocalLabel(photo.focalLabel),
+  };
+}
+
+function InlineSpec({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-full border border-white/8 bg-white/4 px-3.5 py-2 text-sm text-white/78">
+      <span className="mr-2 text-[11px] uppercase tracking-widest text-white/42">
+        {label}
+      </span>
+      <span>{value}</span>
+    </div>
   );
 }

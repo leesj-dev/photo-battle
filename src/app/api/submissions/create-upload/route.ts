@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { createSignedUploads } from "@/lib/data";
 import { jsonError, requestIp } from "@/lib/http";
+import { assertValidIdentity } from "@/lib/identity-validation";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 const bodySchema = z.object({
@@ -27,6 +28,7 @@ export async function POST(request: Request) {
     }
 
     const payload = bodySchema.parse(await request.json());
+    assertValidIdentity(payload.studentId, payload.name);
     return Response.json(await createSignedUploads(payload));
   } catch (error) {
     if (error instanceof z.ZodError) {

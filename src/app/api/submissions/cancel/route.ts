@@ -6,6 +6,7 @@ import { z } from "zod";
 import { EDIT_TOKEN_COOKIE } from "@/lib/constants";
 import { cancelSubmission } from "@/lib/data";
 import { jsonError } from "@/lib/http";
+import { assertValidIdentity } from "@/lib/identity-validation";
 
 const bodySchema = z.object({
   studentId: z.string().min(1),
@@ -15,6 +16,7 @@ const bodySchema = z.object({
 export async function POST(request: Request) {
   try {
     const payload = bodySchema.parse(await request.json());
+    assertValidIdentity(payload.studentId, payload.name);
     const store = await cookies();
     const editToken = store.get(EDIT_TOKEN_COOKIE)?.value;
 

@@ -3,11 +3,12 @@ import "server-only";
 export function getOptionalServerEnv() {
   return {
     databaseUrl: process.env.DATABASE_URL,
-    supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
-    supabaseAnonKey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
-    supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY,
-    uploadBucket: process.env.SUPABASE_UPLOAD_BUCKET ?? "photo-originals",
-    publicBucket: process.env.SUPABASE_PUBLIC_BUCKET ?? "photo-public",
+    r2AccountId: process.env.R2_ACCOUNT_ID,
+    r2AccessKeyId: process.env.R2_ACCESS_KEY_ID,
+    r2SecretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
+    r2Endpoint: process.env.R2_ENDPOINT,
+    uploadBucket: process.env.R2_UPLOAD_BUCKET ?? "photo-originals",
+    publicBucket: process.env.R2_PUBLIC_BUCKET ?? "photo-public",
     adminPassword: process.env.ADMIN_PASSWORD,
     appSecret: process.env.APP_SECRET ?? "photo-battle-dev-secret",
   };
@@ -17,9 +18,9 @@ export function hasRuntimeBackend() {
   const env = getOptionalServerEnv();
   return Boolean(
     env.databaseUrl &&
-      env.supabaseUrl &&
-      env.supabaseAnonKey &&
-      env.supabaseServiceRoleKey,
+      env.r2AccountId &&
+      env.r2AccessKeyId &&
+      env.r2SecretAccessKey,
   );
 }
 
@@ -27,9 +28,9 @@ export function missingBackendKeys() {
   const env = getOptionalServerEnv();
   const required = {
     DATABASE_URL: env.databaseUrl,
-    NEXT_PUBLIC_SUPABASE_URL: env.supabaseUrl,
-    NEXT_PUBLIC_SUPABASE_ANON_KEY: env.supabaseAnonKey,
-    SUPABASE_SERVICE_ROLE_KEY: env.supabaseServiceRoleKey,
+    R2_ACCOUNT_ID: env.r2AccountId,
+    R2_ACCESS_KEY_ID: env.r2AccessKeyId,
+    R2_SECRET_ACCESS_KEY: env.r2SecretAccessKey,
   };
 
   return Object.entries(required)

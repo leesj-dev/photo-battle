@@ -1,8 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
+import { assertValidIdentity } from "@/lib/identity-validation";
+
 export function normalizeIdentity(studentId: string, name: string) {
-  const normalizedStudentId = studentId.trim().replace(/\s+/g, "");
-  const normalizedName = name.trim().normalize("NFKC").replace(/\s+/g, " ");
+  const { studentId: normalizedStudentId, name: normalizedName } =
+    assertValidIdentity(studentId, name);
 
   return {
     studentId: normalizedStudentId,
