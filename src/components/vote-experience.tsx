@@ -17,6 +17,23 @@ import type { PublicPhoto, VoteView } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
+interface SubmittedVoteSnapshot {
+  outingId: string | null;
+  studentId: string;
+  name: string;
+  submittedAt: string;
+  selectedPhotoIds: string[];
+  answers: Record<string, { mm: string; multiplier: number }>;
+}
+
+function voteSnapshotStorageKey(
+  outingId: string | null,
+  studentId: string,
+  name: string,
+) {
+  return `photo-battle:vote-submission:${outingId ?? "none"}:${studentId.toLowerCase()}::${name.toLowerCase()}`;
+}
+
 function shouldHandleVoteNavigationKey(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) {
     return true;
@@ -53,6 +70,8 @@ export function VoteExperience({ view }: { view: VoteView }) {
   const [answers, setAnswers] = useState<
     Record<string, { mm: string; multiplier: number }>
   >({});
+  const [submittedSnapshot, setSubmittedSnapshot] =
+    useState<SubmittedVoteSnapshot | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -66,6 +85,7 @@ export function VoteExperience({ view }: { view: VoteView }) {
     [normalizedIdentity.name, normalizedIdentity.studentId],
   );
   const identityError = studentId || name ? strictIdentityError : null;
+  const isSubmittedView = submittedSnapshot !== null;
 
   const identityReady = strictIdentityError === null;
   const identityConfirmed =
@@ -95,6 +115,7 @@ export function VoteExperience({ view }: { view: VoteView }) {
   const ready =
     view.configured &&
     view.isOpen &&
+    !isSubmittedView &&
     identityConfirmed &&
     visiblePhotos.length >= 3 &&
     selectedPhotoIds.length === 3 &&
@@ -108,6 +129,7 @@ export function VoteExperience({ view }: { view: VoteView }) {
       setBallotPhotos([]);
       setBallotMessage(null);
       setSelectedPhotoIds([]);
+      setSubmittedSnapshot(null);
       setActiveIndex(0);
       return;
     }
@@ -118,6 +140,7 @@ export function VoteExperience({ view }: { view: VoteView }) {
         setIsLoadingBallot(true);
         setBallotMessage(null);
         setMessage(null);
+        setSubmittedSnapshot(null);
 
         const response = await fetch("/api/vote/ballot", {
           method: "POST",
@@ -157,14 +180,49 @@ export function VoteExperience({ view }: { view: VoteView }) {
           return;
         }
 
-        setBallotPhotos([]);
-        setSelectedPhotoIds([]);
-        setActiveIndex(0);
-        setBallotMessage(
+        const errorMessage =
           error instanceof Error
             ? error.message
-            : "투표 후보를 불러오는 중 오류가 발생했습니다.",
-        );
+            : "투표 후보를 불러오는 중 오류가 발생했습니다.";
+
+        if (errorMessage === "이미 투표와 퀴즈를 제출했습니다.") {
+          try {
+            const stored = window.localStorage.getItem(
+              voteSnapshotStorageKey(
+                view.outing?.id ?? null,
+                confirmedIdentity.studentId,
+                confirmedIdentity.name,
+              ),
+            );
+
+            if (stored) {
+              const snapshot = JSON.parse(stored) as SubmittedVoteSnapshot;
+              const photoMap = new Map(view.photos.map((photo) => [photo.id, photo]));
+              const selectedPhotos = snapshot.selectedPhotoIds
+                .map((photoId) => photoMap.get(photoId))
+                .filter((photo): photo is PublicPhoto => Boolean(photo));
+
+              setSubmittedSnapshot(snapshot);
+              setBallotPhotos(selectedPhotos);
+              setSelectedPhotoIds(snapshot.selectedPhotoIds);
+              setAnswers(snapshot.answers);
+              setActiveIndex(0);
+              setBallotMessage(
+                "이미 투표와 퀴즈를 제출했습니다. 아래는 이 브라우저에 저장된 제출 내역입니다.",
+              );
+              setMessage("투표와 퀴즈 제출이 완료되었습니다. 수정할 수 없습니다.");
+              return;
+            }
+          } catch {
+            // Ignore corrupted local snapshot and fall back to the server message.
+          }
+        }
+
+        setBallotPhotos([]);
+        setSelectedPhotoIds([]);
+        setSubmittedSnapshot(null);
+        setActiveIndex(0);
+        setBallotMessage(errorMessage);
       } finally {
         if (!controller.signal.aborted) {
           setIsLoadingBallot(false);
@@ -176,7 +234,7 @@ export function VoteExperience({ view }: { view: VoteView }) {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [confirmedIdentity]);
+  }, [confirmedIdentity, view.outing?.id, view.photos]);
 
   useEffect(() => {
     if (!confirmedIdentity) {
@@ -191,6 +249,7 @@ export function VoteExperience({ view }: { view: VoteView }) {
       setBallotPhotos([]);
       setBallotMessage("입력 내용이 변경되었습니다. 완료를 다시 눌러 주세요.");
       setSelectedPhotoIds([]);
+      setSubmittedSnapshot(null);
       setActiveIndex(0);
       setMessage(null);
     }
@@ -327,6 +386,43 @@ export function VoteExperience({ view }: { view: VoteView }) {
           throw new Error(data.error ?? "제출에 실패했습니다.");
         }
 
+        const snapshot: SubmittedVoteSnapshot = {
+          outingId: view.outing?.id ?? null,
+          studentId: normalizedIdentity.studentId,
+          name: normalizedIdentity.name,
+          submittedAt: new Date().toISOString(),
+          selectedPhotoIds,
+          answers: Object.fromEntries(
+            view.quizQuestions.map((question) => [
+              question.id,
+              {
+                mm: answers[question.id]?.mm ?? "",
+                multiplier: answers[question.id]?.multiplier ?? 0,
+              },
+            ]),
+          ),
+        };
+        const photoMap = new Map(view.photos.map((photo) => [photo.id, photo]));
+        const selectedPhotos = snapshot.selectedPhotoIds
+          .map((photoId) => photoMap.get(photoId))
+          .filter((photo): photo is PublicPhoto => Boolean(photo));
+
+        window.localStorage.setItem(
+          voteSnapshotStorageKey(
+            snapshot.outingId,
+            snapshot.studentId,
+            snapshot.name,
+          ),
+          JSON.stringify(snapshot),
+        );
+
+        setSubmittedSnapshot(snapshot);
+        setBallotPhotos(selectedPhotos);
+        setSelectedPhotoIds(snapshot.selectedPhotoIds);
+        setActiveIndex(0);
+        setBallotMessage(
+          "이미 투표와 퀴즈를 제출했습니다. 아래는 이 브라우저에 저장된 제출 내역입니다.",
+        );
         setMessage(
           "투표와 퀴즈 제출이 완료되었습니다. 수정할 수 없습니다.",
         );
@@ -414,11 +510,13 @@ export function VoteExperience({ view }: { view: VoteView }) {
             placeholder="학번"
             inputMode="numeric"
             maxLength={8}
+            disabled={isSubmittedView}
           />
           <Input
             value={name}
             onChange={(event) => setName(event.target.value)}
             placeholder="이름"
+            disabled={isSubmittedView}
           />
         </div>
         {identityError ? (
@@ -429,7 +527,7 @@ export function VoteExperience({ view }: { view: VoteView }) {
           <Button
             type="button"
             variant="secondary"
-            disabled={!identityReady || isLoadingBallot}
+            disabled={!identityReady || isLoadingBallot || isSubmittedView}
             onClick={confirmIdentity}
           >
             {isLoadingBallot ? "후보 불러오는 중..." : "완료"}
@@ -476,18 +574,24 @@ export function VoteExperience({ view }: { view: VoteView }) {
                       사진 {activeIndex + 1} / {visiblePhotos.length}
                     </span>
                     <div className="flex items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className={`rounded-full ${activePhoto && selectedSet.has(activePhoto.id)
-                            ? "border-[#efe2c7] bg-[#efe2c7] text-black hover:bg-[#efe2c7]"
-                            : "border-white/15 bg-white/8 text-white hover:bg-white/12"
-                          }`}
-                        onClick={() => togglePhoto(activePhoto.id)}
-                      >
-                        {selectedSet.has(activePhoto.id) ? "선택됨" : "현재 사진 선택"}
-                      </Button>
+                      {isSubmittedView ? (
+                        <span className="rounded-full border border-[#efe2c7] bg-[#efe2c7] px-3 py-2 text-sm text-black">
+                          제출한 사진
+                        </span>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className={`rounded-full ${activePhoto && selectedSet.has(activePhoto.id)
+                              ? "border-[#efe2c7] bg-[#efe2c7] text-black hover:bg-[#efe2c7]"
+                              : "border-white/15 bg-white/8 text-white hover:bg-white/12"
+                            }`}
+                          onClick={() => togglePhoto(activePhoto.id)}
+                        >
+                          {selectedSet.has(activePhoto.id) ? "선택됨" : "현재 사진 선택"}
+                        </Button>
+                      )}
                       <Button
                         type="button"
                         variant="outline"
@@ -665,6 +769,7 @@ export function VoteExperience({ view }: { view: VoteView }) {
                         step="0.1"
                         placeholder="예: 35"
                         value={answers[activeQuestion.id]?.mm ?? ""}
+                        disabled={isSubmittedView}
                         onChange={(event) =>
                           setMm(activeQuestion.id, event.target.value)
                         }
@@ -685,6 +790,7 @@ export function VoteExperience({ view }: { view: VoteView }) {
                         variant="outline"
                         size="icon"
                         className="rounded-2xl text-lg"
+                        disabled={isSubmittedView}
                         onClick={() => stepMultiplier(activeQuestion.id, -1)}
                       >
                         -
@@ -697,6 +803,7 @@ export function VoteExperience({ view }: { view: VoteView }) {
                         variant="outline"
                         size="icon"
                         className="rounded-2xl text-lg"
+                        disabled={isSubmittedView}
                         onClick={() => stepMultiplier(activeQuestion.id, 1)}
                       >
                         +

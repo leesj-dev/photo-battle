@@ -9,6 +9,7 @@ import {
   normalizeStudentIdInput,
 } from "@/lib/identity-validation";
 import type { SubmissionLookup } from "@/lib/types";
+import { formatDateTimeForDisplay } from "@/lib/utils";
 
 interface SubmissionFormProps {
   backendReady: boolean;
@@ -127,26 +128,11 @@ export function SubmissionForm({
 
         for (const [index, upload] of createData.uploads.entries()) {
           const file = files[index];
-          let uploadResponse: Response;
-          try {
-            uploadResponse = await fetch(upload.url, {
-              method: "PUT",
-              headers: upload.headers,
-              body: file,
-            });
-          } catch {
-            const uploadOrigin = (() => {
-              try {
-                return new URL(upload.url).origin;
-              } catch {
-                return "업로드 저장소";
-              }
-            })();
-
-            throw new Error(
-              `${index + 1}번째 파일 업로드 연결에 실패했습니다. ${uploadOrigin} 업로드 주소와 배포 환경의 R2_ENDPOINT 설정을 확인해 주세요.`,
-            );
-          }
+          const uploadResponse = await fetch(upload.url, {
+            method: "PUT",
+            headers: upload.headers,
+            body: file,
+          });
 
           if (!uploadResponse.ok) {
             throw new Error(
@@ -221,7 +207,7 @@ export function SubmissionForm({
           <div className="rounded-[26px] border border-amber-200/15 bg-amber-200/8 p-5 text-sm text-white/72">
             <p className="font-medium text-white">현재 브라우저에서 찾은 기존 제출</p>
             <p className="mt-2">
-              상태: {existing.status} / 제출 시각: {existing.submittedAt}
+              상태: {existing.status} / 제출 시각: {formatDateTimeForDisplay(existing.submittedAt)}
             </p>
             <ul className="mt-3 grid gap-2">
               {existing.photos?.map((photo) => (

@@ -1148,6 +1148,23 @@ export async function getVoteBallot(input: {
     .where(eq(people.normalizedKey, identity.key))
     .limit(1);
 
+  if (person) {
+    const [existingVote] = await db
+      .select({ id: voteSessions.id })
+      .from(voteSessions)
+      .where(
+        and(
+          eq(voteSessions.outingId, activeOuting.id),
+          eq(voteSessions.personId, person.id),
+        ),
+      )
+      .limit(1);
+
+    if (existingVote) {
+      throw new Error("이미 투표와 퀴즈를 제출했습니다.");
+    }
+  }
+
   const photoRows = await db
     .select({
       id: photos.id,
