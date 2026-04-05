@@ -59,7 +59,10 @@ import type {
 } from "@/lib/types";
 
 type OutingRow = typeof outings.$inferSelect;
-const PUBLIC_IMAGE_VERSION = "orientation-2";
+type PublicCopyPhotoRow = Pick<
+  typeof photos.$inferSelect,
+  "id" | "originalPath" | "mimeType" | "publicPath" | "publicToken"
+>;
 
 const EXIF_CAPTURED_AT_KEYS = [
   "DateTimeOriginal",
@@ -71,6 +74,10 @@ const EXIF_CAPTURED_AT_KEYS = [
 
 function coerceExifNumber(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function buildPublicImagePath(publicToken: string) {
+  return `public/${publicToken}.jpg`;
 }
 
 function normalizeImageDimensions(
@@ -797,17 +804,21 @@ async function buildResultPhotosFromRows(
 
 async function createOrUpdatePublicCopy(photoId: string) {
   const db = getDb();
-  const env = getOptionalServerEnv();
-
   const [row] = await db.select().from(photos).where(eq(photos.id, photoId)).limit(1);
 
   if (!row) {
     throw new Error("Photo not found.");
   }
 
+  return createOrUpdatePublicCopyFromRow(row);
+}
+
+async function createOrUpdatePublicCopyFromRow(row: PublicCopyPhotoRow) {
+  const db = getDb();
+  const env = getOptionalServerEnv();
   const { buffer } = await downloadObject(env.uploadBucket, row.originalPath);
   const publicAsset = await createPublicImageBuffer(buffer, row.mimeType);
-  const publicPath = `public/${row.publicToken}.jpg`;
+  const publicPath = buildPublicImagePath(row.publicToken);
 
   await uploadObject({
     bucket: env.publicBucket,
@@ -816,7 +827,7 @@ async function createOrUpdatePublicCopy(photoId: string) {
     contentType: publicAsset.contentType,
   });
 
-  await db.update(photos).set({ publicPath }).where(eq(photos.id, photoId));
+  await db.update(photos).set({ publicPath }).where(eq(photos.id, row.id));
   return publicPath;
 }
 
