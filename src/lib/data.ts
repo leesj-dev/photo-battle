@@ -758,7 +758,7 @@ async function buildPublicPhotosFromRows(
     id: photo.id,
     publicToken: photo.publicToken,
     imageSrc: photo.publicPath
-      ? `/api/media/${photo.publicToken}?v=${PUBLIC_IMAGE_VERSION}`
+      ? `/api/media/${photo.publicToken}`
       : buildPlaceholderImage(`Photo ${index + 1}`, "#483c2f"),
     title: `Anonymous ${String(index + 1).padStart(2, "0")}`,
     statement: "메타데이터를 제거한 공개본으로만 노출됩니다.",
