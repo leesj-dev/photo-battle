@@ -61,6 +61,7 @@ npm run dev
 ## Important Notes
 
 - 업로드는 브라우저가 Cloudflare R2 presigned URL로 직접 수행합니다.
+- `R2_ENDPOINT`를 지정할 경우 `https://...` 전체 origin만 넣어야 하며 path를 포함하면 안 됩니다.
 - 업로드 버킷은 앱 origin에 대해 `PUT` 요청을 허용하도록 R2 CORS 설정이 필요합니다.
 - 공개본은 `/api/media/[publicToken]`로만 노출됩니다.
 - JPEG 제출본은 메타데이터 세그먼트 제거 방식으로 익명화합니다.

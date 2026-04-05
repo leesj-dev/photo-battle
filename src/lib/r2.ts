@@ -12,6 +12,43 @@ import { getOptionalServerEnv } from "@/lib/env.server";
 
 let r2Client: S3Client | null = null;
 
+function resolveR2Endpoint() {
+  const env = getOptionalServerEnv();
+  const rawEndpoint =
+    env.r2Endpoint?.trim() ||
+    `https://${env.r2AccountId}.r2.cloudflarestorage.com`;
+  const withProtocol = /^[a-z][a-z0-9+.-]*:\/\//i.test(rawEndpoint)
+    ? rawEndpoint
+    : `https://${rawEndpoint}`;
+
+  let endpoint: URL;
+  try {
+    endpoint = new URL(withProtocol);
+  } catch {
+    throw new Error(
+      "R2 endpoint is invalid. Use a full origin such as https://<account>.r2.cloudflarestorage.com.",
+    );
+  }
+
+  if (!["http:", "https:"].includes(endpoint.protocol)) {
+    throw new Error("R2 endpoint protocol must be http or https.");
+  }
+
+  if (process.env.NODE_ENV === "production" && endpoint.protocol !== "https:") {
+    throw new Error("R2 endpoint must use HTTPS in production.");
+  }
+
+  if (endpoint.pathname !== "/" || endpoint.search || endpoint.hash) {
+    throw new Error("R2 endpoint must not include a path, query string, or hash.");
+  }
+
+  endpoint.pathname = "";
+  endpoint.search = "";
+  endpoint.hash = "";
+
+  return endpoint.toString().replace(/\/$/, "");
+}
+
 function getR2Client() {
   const env = getOptionalServerEnv();
 
@@ -22,9 +59,8 @@ function getR2Client() {
   if (!r2Client) {
     r2Client = new S3Client({
       region: "auto",
-      endpoint:
-        env.r2Endpoint ??
-        `https://${env.r2AccountId}.r2.cloudflarestorage.com`,
+      endpoint: resolveR2Endpoint(),
+      forcePathStyle: true,
       credentials: {
         accessKeyId: env.r2AccessKeyId,
         secretAccessKey: env.r2SecretAccessKey,

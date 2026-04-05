@@ -642,35 +642,47 @@ async function ensureSettings() {
   const db = getDb();
   const now = new Date();
   const defaultOutingId = "default-outing";
+  const [existingSettings] = await db
+    .select()
+    .from(eventSettings)
+    .where(eq(eventSettings.id, SETTINGS_ROW_ID))
+    .limit(1);
+  let outingRows = await db.select().from(outings).orderBy(desc(outings.createdAt));
 
-  await db
-    .insert(outings)
-    .values({
-      id: defaultOutingId,
-      slug: "default-outing",
-      title: "기본 출사",
-      description: "반복 운영을 위한 기본 출사 항목",
-      submissionStartAt: parseMaybeDate(MOCK_OUTING_SCHEDULE.submissionStartAt),
-      reviewStartAt: parseMaybeDate(MOCK_OUTING_SCHEDULE.reviewStartAt),
-      votingStartAt: parseMaybeDate(MOCK_OUTING_SCHEDULE.votingStartAt),
-      resultsStartAt: parseMaybeDate(MOCK_OUTING_SCHEDULE.resultsStartAt),
-      ...deriveLegacyPhaseEnds(MOCK_OUTING_SCHEDULE),
-      createdAt: now,
-      updatedAt: now,
-    })
-    .onConflictDoNothing();
+  if (!existingSettings && outingRows.length === 0) {
+    await db
+      .insert(outings)
+      .values({
+        id: defaultOutingId,
+        slug: "default-outing",
+        title: "기본 출사",
+        description: "반복 운영을 위한 기본 출사 항목",
+        submissionStartAt: parseMaybeDate(MOCK_OUTING_SCHEDULE.submissionStartAt),
+        reviewStartAt: parseMaybeDate(MOCK_OUTING_SCHEDULE.reviewStartAt),
+        votingStartAt: parseMaybeDate(MOCK_OUTING_SCHEDULE.votingStartAt),
+        resultsStartAt: parseMaybeDate(MOCK_OUTING_SCHEDULE.resultsStartAt),
+        ...deriveLegacyPhaseEnds(MOCK_OUTING_SCHEDULE),
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoNothing();
 
-  await db
-    .insert(eventSettings)
-    .values({
-      id: SETTINGS_ROW_ID,
-      title: EVENT_TITLE,
-      subtitle: EVENT_SUBTITLE,
-      activeOutingId: defaultOutingId,
-      notices: DEFAULT_NOTICES,
-      updatedAt: now,
-    })
-    .onConflictDoNothing();
+    outingRows = await db.select().from(outings).orderBy(desc(outings.createdAt));
+  }
+
+  if (!existingSettings) {
+    await db
+      .insert(eventSettings)
+      .values({
+        id: SETTINGS_ROW_ID,
+        title: EVENT_TITLE,
+        subtitle: EVENT_SUBTITLE,
+        activeOutingId: outingRows[0]?.id ?? null,
+        notices: DEFAULT_NOTICES,
+        updatedAt: now,
+      })
+      .onConflictDoNothing();
+  }
 
   const [settings] = await db
     .select()
@@ -682,15 +694,15 @@ async function ensureSettings() {
     throw new Error("Event settings row could not be loaded.");
   }
 
-  const outingRows = await db.select().from(outings).orderBy(desc(outings.createdAt));
   const activeOuting =
     outingRows.find((row) => row.id === settings.activeOutingId) ?? outingRows[0] ?? null;
+  const nextActiveOutingId = activeOuting?.id ?? null;
 
-  if (activeOuting && settings.activeOutingId !== activeOuting.id) {
+  if (settings.activeOutingId !== nextActiveOutingId) {
     await db
       .update(eventSettings)
       .set({
-        activeOutingId: activeOuting.id,
+        activeOutingId: nextActiveOutingId,
         updatedAt: new Date(),
       })
       .where(eq(eventSettings.id, SETTINGS_ROW_ID));
@@ -699,7 +711,7 @@ async function ensureSettings() {
   return {
     settings: {
       ...settings,
-      activeOutingId: activeOuting?.id ?? null,
+      activeOutingId: nextActiveOutingId,
     },
     outings: outingRows,
     activeOuting,

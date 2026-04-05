@@ -81,7 +81,12 @@ export function SubmissionForm({
       setMessage(data.error ?? "제출 조회에 실패했습니다.");
       return;
     }
-    setExisting(data);
+    setExisting(data.found ? data : null);
+    setMessage(
+      data.found
+        ? null
+        : "현재 브라우저에서 찾은 기존 제출이 없습니다. 제출 직후 발급된 브라우저 정보가 있어야 조회할 수 있습니다.",
+    );
   }
 
   function submitFiles() {
@@ -122,11 +127,26 @@ export function SubmissionForm({
 
         for (const [index, upload] of createData.uploads.entries()) {
           const file = files[index];
-          const uploadResponse = await fetch(upload.url, {
-            method: "PUT",
-            headers: upload.headers,
-            body: file,
-          });
+          let uploadResponse: Response;
+          try {
+            uploadResponse = await fetch(upload.url, {
+              method: "PUT",
+              headers: upload.headers,
+              body: file,
+            });
+          } catch {
+            const uploadOrigin = (() => {
+              try {
+                return new URL(upload.url).origin;
+              } catch {
+                return "업로드 저장소";
+              }
+            })();
+
+            throw new Error(
+              `${index + 1}번째 파일 업로드 연결에 실패했습니다. ${uploadOrigin} 업로드 주소와 배포 환경의 R2_ENDPOINT 설정을 확인해 주세요.`,
+            );
+          }
 
           if (!uploadResponse.ok) {
             throw new Error(
