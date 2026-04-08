@@ -562,7 +562,7 @@ export function VoteExperience({ view }: { view: VoteView }) {
             <div className="bg-black">
               {activePhoto ? (
                 <>
-                  <div className="flex h-120 items-center justify-center bg-[#767676] py-2 sm:h-160 sm:py-3">
+                  <div className="flex h-120 items-center justify-center bg-[#767676] px-2 py-2 sm:h-160 sm:px-3 sm:py-3">
                     <img
                       src={activePhoto.imageSrc}
                       alt={activePhoto.title}
@@ -711,7 +711,7 @@ export function VoteExperience({ view }: { view: VoteView }) {
             <>
               <div className="bg-black">
                 {activeQuizPhoto ? (
-                  <div className="flex h-120 items-center justify-center bg-[#767676] py-2 sm:h-160 sm:py-3">
+                  <div className="flex h-120 items-center justify-center bg-[#767676] px-2 py-2 sm:h-160 sm:px-3 sm:py-3">
                     <img
                       src={activeQuizPhoto.imageSrc}
                       alt={`퀴즈 ${activeQuestion.order}`}
