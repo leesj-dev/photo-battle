@@ -63,7 +63,7 @@ export function ResultsBoard({ view }: { view: ResultsView }) {
 
   return (
     <div className="grid gap-10">
-      <section className="border border-white/10 bg-white/3 p-6 sm:p-8">
+      <section className="min-w-0 border border-white/10 bg-white/3 p-5 sm:p-8">
         <div className="border-b border-white/10 pb-6">
           <h2 className="text-3xl font-semibold text-white">1. 총계</h2>
         </div>
@@ -83,7 +83,7 @@ export function ResultsBoard({ view }: { view: ResultsView }) {
         </div>
       </section>
 
-      <section className="border border-white/10 bg-white/3 p-6 sm:p-8">
+      <section className="min-w-0 border border-white/10 bg-white/3 p-5 sm:p-8">
         <div className="border-b border-white/10 pb-6">
           <h2 className="text-3xl font-semibold text-white">2. 투표</h2>
         </div>
@@ -118,7 +118,7 @@ export function ResultsBoard({ view }: { view: ResultsView }) {
         </div>
       </section>
 
-      <section className="border border-white/10 bg-white/3 p-6 sm:p-8">
+      <section className="min-w-0 border border-white/10 bg-white/3 p-5 sm:p-8">
         <div className="border-b border-white/10 pb-6">
           <h2 className="text-3xl font-semibold text-white">3. 퀴즈</h2>
         </div>

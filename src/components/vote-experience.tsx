@@ -491,7 +491,7 @@ export function VoteExperience({ view }: { view: VoteView }) {
 
   return (
     <div className="grid gap-10">
-      <section className="border border-white/10 bg-white/3 p-6 sm:p-8">
+      <section className="min-w-0 border border-white/10 bg-white/3 p-5 sm:p-8">
         <div className="flex flex-col gap-3 border-b border-white/10 pb-6">
           <div>
             <h2 className="text-3xl font-semibold text-white">1. 학번/이름</h2>
@@ -542,7 +542,7 @@ export function VoteExperience({ view }: { view: VoteView }) {
         ) : null}
       </section>
 
-      <section className="border border-white/10 bg-white/3 p-6 sm:p-8">
+      <section className="min-w-0 border border-white/10 bg-white/3 p-5 sm:p-8">
         <div className="flex flex-col gap-3 border-b border-white/10 pb-6">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
             <div>
@@ -691,7 +691,7 @@ export function VoteExperience({ view }: { view: VoteView }) {
         </div>
       </section>
 
-      <section className="border border-white/10 bg-white/3 p-6 sm:p-8">
+      <section className="min-w-0 border border-white/10 bg-white/3 p-5 sm:p-8">
         <div className="flex flex-col gap-3 border-b border-white/10 pb-6">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
             <div>
@@ -725,7 +725,7 @@ export function VoteExperience({ view }: { view: VoteView }) {
                 )}
               </div>
 
-              <div className="border-t border-white/8 px-5 py-5 sm:px-6 sm:py-6">
+              <div className="border-t border-white/8 px-4 py-4 sm:px-6 sm:py-6">
                 <div className="flex flex-col gap-4 border-b border-white/8 pb-5 sm:flex-row sm:items-end sm:justify-between">
                   <h3 className="text-2xl font-semibold text-white">
                     위 사진의 화각은?
@@ -757,17 +757,17 @@ export function VoteExperience({ view }: { view: VoteView }) {
                   </div>
                 </div>
 
-                <div className="mt-5 flex flex-row items-end gap-12">
-                  <label className="grid w-30 shrink-0 gap-2">
+                <div className="mt-5 flex flex-row items-end gap-4 md:gap-12">
+                  <label className="grid w-28 shrink-0 gap-2">
                     <span className="text-xs uppercase tracking-widest text-white/80">
                       초점거리
                     </span>
                     <div className="relative">
                       <Input
-                        className="pr-16"
+                        className="pr-8"
                         inputMode="decimal"
                         step="0.1"
-                        placeholder="예: 35"
+                        placeholder="예: 24"
                         value={answers[activeQuestion.id]?.mm ?? ""}
                         disabled={isSubmittedView}
                         onChange={(event) =>
@@ -780,29 +780,29 @@ export function VoteExperience({ view }: { view: VoteView }) {
                     </div>
                   </label>
 
-                  <div className="grid w-48 shrink-0 gap-2">
+                  <div className="grid w-40 shrink-0 gap-2">
                     <span className="text-xs uppercase tracking-widest text-white/80">
                       배율
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       <Button
                         type="button"
                         variant="outline"
-                        size="icon"
-                        className="rounded-2xl text-lg"
+                        size="iconNarrow"
+                        className="rounded-2xl px-0 text-lg"
                         disabled={isSubmittedView}
                         onClick={() => stepMultiplier(activeQuestion.id, -1)}
                       >
                         -
                       </Button>
-                      <div className="flex h-12 flex-1 items-center justify-center rounded-[1.2rem] border border-white/10 bg-white/4 px-4 text-center text-sm text-white">
+                      <div className="flex h-12 flex-1 items-center justify-center rounded-[1.2rem] border border-white/10 bg-white/4 px-2 sm:px-4 text-center text-sm text-white">
                         {(answers[activeQuestion.id]?.multiplier ?? 1).toFixed(2)}x
                       </div>
                       <Button
                         type="button"
                         variant="outline"
-                        size="icon"
-                        className="rounded-2xl text-lg"
+                        size="iconNarrow"
+                        className="rounded-2xl px-0 text-lg"
                         disabled={isSubmittedView}
                         onClick={() => stepMultiplier(activeQuestion.id, 1)}
                       >
@@ -867,7 +867,7 @@ export function VoteExperience({ view }: { view: VoteView }) {
         </article>
       </section>
 
-      <section className="border border-white/10 bg-white/3 p-6 sm:p-8">
+      <section className="min-w-0 border border-white/10 bg-white/3 p-5 sm:p-8">
         <div className="flex flex-col gap-3 border-b border-white/10 pb-6">
           <div>
             <h2 className="text-3xl font-semibold text-white">4. 제출</h2>

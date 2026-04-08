@@ -31,7 +31,7 @@ function SelectTrigger({
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
       className={cn(
-        "flex h-12 w-full items-center justify-between gap-2 rounded-[1.2rem] border border-white/10 bg-white/4 px-4 text-sm text-white outline-none transition-colors data-[placeholder]:text-white/42 disabled:cursor-not-allowed disabled:opacity-45",
+        "flex h-12 w-full items-center justify-between gap-2 rounded-[1.2rem] border border-white/10 bg-white/4 px-4 text-base text-white outline-none transition-colors data-[placeholder]:text-white/42 disabled:cursor-not-allowed disabled:opacity-45 md:text-sm",
         "focus:border-white/28 focus:bg-white/6",
         className,
       )}

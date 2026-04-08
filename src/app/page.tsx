@@ -14,7 +14,7 @@ export default async function HomePage() {
     const access = getPhaseAccessInfo(view.outing, "submission");
 
     return (
-      <div className="mx-auto flex w-full max-w-7xl flex-col gap-12 px-5 py-14 sm:px-8 lg:py-18">
+      <div className="mx-auto flex w-full max-w-7xl flex-col gap-12 px-4 py-14 sm:px-8 lg:py-18">
         <section className="space-y-5">
           <h1 className="section-title">사진 제출</h1>
           <p className="body-copy">
@@ -37,7 +37,7 @@ export default async function HomePage() {
     const access = getPhaseAccessInfo(voteView.outing, "voting");
 
     return (
-      <div className="mx-auto flex w-full max-w-7xl flex-col gap-10 px-5 py-14 sm:px-8 lg:py-18">
+      <div className="mx-auto flex w-full max-w-7xl flex-col gap-10 px-4 py-14 sm:px-8 lg:py-18">
         <h1 className="section-title">투표 & 퀴즈</h1>
         <PhaseAccessNote info={access} />
         <VoteExperience view={voteView} />
@@ -50,7 +50,7 @@ export default async function HomePage() {
     const access = getPhaseAccessInfo(resultsView.outing, "results");
 
     return (
-      <div className="mx-auto flex w-full max-w-7xl flex-col gap-12 px-5 py-14 sm:px-8 lg:py-18">
+      <div className="mx-auto flex w-full max-w-7xl flex-col gap-12 px-4 py-14 sm:px-8 lg:py-18">
         <section className="space-y-5">
           <h1 className="section-title">당첨자 발표</h1>
         </section>

@@ -10,7 +10,7 @@ export default async function SubmitPage() {
   const access = getPhaseAccessInfo(view.outing, "submission");
 
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-12 px-5 py-14 sm:px-8 lg:py-18">
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-12 px-4 py-14 sm:px-8 lg:py-18">
       <section className="space-y-5">
         <h1 className="section-title">사진 제출</h1>
         <p className="body-copy">

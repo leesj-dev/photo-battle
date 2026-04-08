@@ -109,7 +109,7 @@ export function ResultsPhotoCarousel({
   }
 
   return (
-    <section className="border border-white/10 bg-white/3 p-6 sm:p-8">
+    <section className="border border-white/10 bg-white/3 p-5 sm:p-8">
       <div className="flex flex-col gap-3 border-b border-white/10 pb-6">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
           <div>
