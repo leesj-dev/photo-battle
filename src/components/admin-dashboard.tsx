@@ -106,7 +106,7 @@ function createReviewDraft(photo: AdminPhotoEntry): ReviewDraft {
 }
 
 function normalizeReviewDraft(draft: ReviewDraft): ReviewDraft {
-  if (draft.reviewStatus !== "approved" || !draft.cropFree) {
+  if (!draft.cropFree) {
     return {
       ...draft,
       quizCandidate: false,
@@ -885,8 +885,7 @@ function PhotoReviewInspector({
   onQuizCandidateChange: (quizCandidate: boolean) => void;
 }) {
   const specs = buildPhotoSpecs(photo);
-  const quizCandidateLocked =
-    photo.reviewStatus !== "approved" || !photo.cropFree;
+  const quizCandidateLocked = !photo.cropFree;
 
   return (
     <>

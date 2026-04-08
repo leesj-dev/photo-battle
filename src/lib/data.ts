@@ -2,7 +2,7 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import {
   DEFAULT_NOTICES,
   DEFAULT_PHASE,
@@ -1091,7 +1091,12 @@ export async function getVoteView(): Promise<VoteView> {
         focalLength35: photos.focalLength35,
       })
       .from(photos)
-      .where(and(eq(photos.outingId, activeOuting.id), eq(photos.reviewStatus, "approved")))
+      .where(
+        and(
+          eq(photos.outingId, activeOuting.id),
+          or(eq(photos.reviewStatus, "approved"), eq(photos.quizCandidate, true)),
+        ),
+      )
       .orderBy(asc(photos.createdAt));
 
     const questionRows = await db
@@ -1941,8 +1946,7 @@ export async function updatePhotoReview(input: {
     throw new Error("사진을 찾을 수 없습니다.");
   }
 
-  const nextQuizCandidate =
-    input.reviewStatus === "approved" && input.cropFree && input.quizCandidate;
+  const nextQuizCandidate = input.cropFree && input.quizCandidate;
 
   if (nextQuizCandidate && !photoRow.focalLength35 && !photoRow.focalLength) {
     throw new Error("메타데이터에 화각 정보가 없는 사진은 퀴즈 후보로 선택할 수 없습니다.");
@@ -1974,7 +1978,7 @@ export async function updatePhotoReview(input: {
     })
     .where(eq(photos.id, input.photoId));
 
-  if (input.reviewStatus === "approved") {
+  if (input.reviewStatus === "approved" || nextQuizCandidate) {
     await createOrUpdatePublicCopy(input.photoId);
   }
 
@@ -2045,8 +2049,8 @@ export async function selectQuizPhotos(photoIds: string[]) {
   }
 
   for (const row of candidateRows) {
-    if (row.reviewStatus !== "approved" || !row.cropFree) {
-      throw new Error("퀴즈용 사진은 승인되고 크롭이 없어야 합니다.");
+    if (!row.cropFree) {
+      throw new Error("퀴즈용 사진은 크롭이 없어야 합니다.");
     }
   }
 
