@@ -57,6 +57,7 @@ import type {
   SubmissionLookup,
   VoteView,
 } from "@/lib/types";
+import { formatDateTime } from "@/lib/utils";
 
 type OutingRow = typeof outings.$inferSelect;
 type PublicCopyPhotoRow = Pick<
@@ -447,15 +448,15 @@ function formatPhaseDeadline(row: OutingRow | null) {
   const { start, end } = outingWindow(row, phase);
 
   if (start && now < start) {
-    return `${labels[phase]} 시작 · ${start.toLocaleString("ko-KR")}`;
+    return `${labels[phase]} 시작 · ${formatDateTime(start)}`;
   }
 
   if (end) {
-    return `${labels[phase]} · ${end.toLocaleString("ko-KR")}`;
+    return `${labels[phase]} · ${formatDateTime(end)}`;
   }
 
   if (start) {
-    return `${labels[phase]} 시작 · ${start.toLocaleString("ko-KR")}`;
+    return `${labels[phase]} 시작 · ${formatDateTime(start)}`;
   }
 
   return "일정 미설정";

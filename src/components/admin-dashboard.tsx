@@ -23,6 +23,11 @@ import type {
   PublishedResultsPayload,
   ReviewStatus,
 } from "@/lib/types";
+import {
+  formatUtcDateTimeInput,
+  formatUtcMinuteDateTime,
+  parseUtcDateTimeInput,
+} from "@/lib/utils";
 
 type OutingForm = OutingSchedule & {
   id?: string | null;
@@ -54,31 +59,12 @@ function createEmptyOutingForm(): OutingForm {
   };
 }
 
-function padDateTimePart(value: number) {
-  return String(value).padStart(2, "0");
-}
-
-function toDateTimeLocalValue(value: string | null | undefined) {
-  if (!value) {
-    return "";
-  }
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return "";
-  }
-
-  const year = date.getFullYear();
-  const month = padDateTimePart(date.getMonth() + 1);
-  const day = padDateTimePart(date.getDate());
-  const hours = padDateTimePart(date.getHours());
-  const minutes = padDateTimePart(date.getMinutes());
-
-  return `${year}-${month}-${day}T${hours}:${minutes}`;
+function toUtcDateTimeInputValue(value: string | null | undefined) {
+  return formatUtcDateTimeInput(value);
 }
 
 function toIsoDateTime(value: string | null | undefined) {
-  return value ? new Date(value).toISOString() : null;
+  return parseUtcDateTimeInput(value)?.toISOString() ?? null;
 }
 
 function outingToForm(outing: OutingSummary | null): OutingForm {
@@ -91,10 +77,10 @@ function outingToForm(outing: OutingSummary | null): OutingForm {
     slug: outing.slug,
     title: outing.title,
     description: outing.description,
-    submissionStartAt: toDateTimeLocalValue(outing.submissionStartAt),
-    reviewStartAt: toDateTimeLocalValue(outing.reviewStartAt),
-    votingStartAt: toDateTimeLocalValue(outing.votingStartAt),
-    resultsStartAt: toDateTimeLocalValue(outing.resultsStartAt),
+    submissionStartAt: toUtcDateTimeInputValue(outing.submissionStartAt),
+    reviewStartAt: toUtcDateTimeInputValue(outing.reviewStartAt),
+    votingStartAt: toUtcDateTimeInputValue(outing.votingStartAt),
+    resultsStartAt: toUtcDateTimeInputValue(outing.resultsStartAt),
   };
 }
 
@@ -139,22 +125,7 @@ function areReviewDraftsEqual(a: ReviewDraft, b: ReviewDraft) {
 }
 
 function formatAdminCapturedAt(value: string | null | undefined) {
-  if (!value) {
-    return "정보 없음";
-  }
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return "정보 없음";
-  }
-
-  const year = date.getFullYear();
-  const month = padDateTimePart(date.getMonth() + 1);
-  const day = padDateTimePart(date.getDate());
-  const hours = padDateTimePart(date.getHours());
-  const minutes = padDateTimePart(date.getMinutes());
-
-  return `${year}-${month}-${day} ${hours}:${minutes}`;
+  return formatUtcMinuteDateTime(value);
 }
 
 function normalizeAdminFocalLabel(value: string | null | undefined) {

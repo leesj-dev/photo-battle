@@ -3,7 +3,11 @@
 import { useState } from "react";
 import { CalendarDays } from "lucide-react";
 
-import { cn } from "@/lib/utils";
+import {
+  cn,
+  formatUtcDateTimeInput,
+  parseUtcDateTimeInput,
+} from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Input } from "@/components/ui/input";
@@ -13,42 +17,12 @@ function pad(value: number) {
   return String(value).padStart(2, "0");
 }
 
-function parseLocalDateTime(value: string | null | undefined) {
-  if (!value) {
-    return null;
-  }
-
-  const [datePart, timePart = "00:00"] = value.split("T");
-  const [year, month, day] = datePart.split("-").map(Number);
-  const [hours, minutes] = timePart.split(":").map(Number);
-
-  if (
-    !year ||
-    !month ||
-    !day ||
-    Number.isNaN(hours) ||
-    Number.isNaN(minutes)
-  ) {
-    return null;
-  }
-
-  return new Date(year, month - 1, day, hours, minutes, 0, 0);
-}
-
-function toLocalValue(date: Date) {
-  return [
-    date.getFullYear(),
-    pad(date.getMonth() + 1),
-    pad(date.getDate()),
-  ].join("-") + `T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
 function formatDisplay(date: Date) {
-  const hours = date.getHours();
+  const hours = date.getUTCHours();
   const period = hours < 12 ? "오전" : "오후";
   const displayHours = hours % 12 || 12;
 
-  return `${date.getFullYear()}년 ${date.getMonth() + 1}월 ${date.getDate()}일 ${period} ${pad(displayHours)}:${pad(date.getMinutes())}`;
+  return `${date.getUTCFullYear()}년 ${date.getUTCMonth() + 1}월 ${date.getUTCDate()}일 ${period} ${pad(displayHours)}:${pad(date.getUTCMinutes())} UTC`;
 }
 
 interface DateTimePickerProps {
@@ -69,10 +43,10 @@ function DateTimePicker({
   const [open, setOpen] = useState(false);
   const [draftValue, setDraftValue] = useState(value);
 
-  const selected = parseLocalDateTime(draftValue);
-  const committed = parseLocalDateTime(value);
+  const selected = parseUtcDateTimeInput(draftValue);
+  const committed = parseUtcDateTimeInput(value);
   const timeValue = selected
-    ? `${pad(selected.getHours())}:${pad(selected.getMinutes())}`
+    ? `${pad(selected.getUTCHours())}:${pad(selected.getUTCMinutes())}`
     : "00:00";
 
   return (
@@ -113,21 +87,21 @@ function DateTimePicker({
               }
 
               const base = selected ?? new Date();
-              const merged = new Date(
+              const merged = new Date(Date.UTC(
                 nextDate.getFullYear(),
                 nextDate.getMonth(),
                 nextDate.getDate(),
-                base.getHours(),
-                base.getMinutes(),
+                base.getUTCHours(),
+                base.getUTCMinutes(),
                 0,
                 0,
-              );
-              setDraftValue(toLocalValue(merged));
+              ));
+              setDraftValue(formatUtcDateTimeInput(merged));
             }}
           />
           <div className="grid gap-2">
             <span className="text-xs tracking-widest text-white/48">
-              시각
+              시각 (UTC)
             </span>
             <Input
               type="time"
@@ -136,16 +110,16 @@ function DateTimePicker({
               onChange={(event) => {
                 const [hours, minutes] = event.target.value.split(":").map(Number);
                 const base = selected ?? new Date();
-                const merged = new Date(
-                  base.getFullYear(),
-                  base.getMonth(),
-                  base.getDate(),
+                const merged = new Date(Date.UTC(
+                  base.getUTCFullYear(),
+                  base.getUTCMonth(),
+                  base.getUTCDate(),
                   Number.isNaN(hours) ? 0 : hours,
                   Number.isNaN(minutes) ? 0 : minutes,
                   0,
                   0,
-                );
-                setDraftValue(toLocalValue(merged));
+                ));
+                setDraftValue(formatUtcDateTimeInput(merged));
               }}
             />
           </div>

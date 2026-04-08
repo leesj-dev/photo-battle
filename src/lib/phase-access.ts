@@ -1,4 +1,5 @@
 import type { EventPhase, OutingSchedule } from "@/lib/types";
+import { formatDateTime } from "@/lib/utils";
 
 const PHASE_WINDOW_KEYS: Record<
   EventPhase,
@@ -34,13 +35,6 @@ export interface PhaseAccessInfo {
   label: string;
   title: string;
   description: string;
-}
-
-function formatDateTime(value: string) {
-  return new Date(value).toLocaleString("ko-KR", {
-    dateStyle: "long",
-    timeStyle: "short",
-  });
 }
 
 export function getPhaseAccessInfo(
