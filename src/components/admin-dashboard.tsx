@@ -24,9 +24,9 @@ import type {
   ReviewStatus,
 } from "@/lib/types";
 import {
-  formatUtcDateTimeInput,
-  formatUtcMinuteDateTime,
-  parseUtcDateTimeInput,
+  formatKstDateTimeInput,
+  formatMinuteDateTimeInAppTimeZone,
+  parseKstDateTimeInput,
 } from "@/lib/utils";
 
 type OutingForm = OutingSchedule & {
@@ -60,11 +60,11 @@ function createEmptyOutingForm(): OutingForm {
 }
 
 function toUtcDateTimeInputValue(value: string | null | undefined) {
-  return formatUtcDateTimeInput(value);
+  return formatKstDateTimeInput(value);
 }
 
 function toIsoDateTime(value: string | null | undefined) {
-  return parseUtcDateTimeInput(value)?.toISOString() ?? null;
+  return parseKstDateTimeInput(value)?.toISOString() ?? null;
 }
 
 function outingToForm(outing: OutingSummary | null): OutingForm {
@@ -125,7 +125,7 @@ function areReviewDraftsEqual(a: ReviewDraft, b: ReviewDraft) {
 }
 
 function formatAdminCapturedAt(value: string | null | undefined) {
-  return formatUtcMinuteDateTime(value);
+  return formatMinuteDateTimeInAppTimeZone(value);
 }
 
 function normalizeAdminFocalLabel(value: string | null | undefined) {

@@ -1,13 +1,9 @@
 import { clsx } from "clsx";
 
-export const APP_TIME_ZONE = "UTC";
+export const APP_TIME_ZONE = "Asia/Seoul";
 
 export function cn(...inputs: Array<string | false | null | undefined>) {
   return clsx(inputs);
-}
-
-function padDateTimePart(value: number) {
-  return String(value).padStart(2, "0");
 }
 
 function normalizeDate(value: string | Date | null | undefined) {
@@ -19,7 +15,38 @@ function normalizeDate(value: string | Date | null | undefined) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-export function parseUtcDateTimeInput(value: string | null | undefined) {
+function getTimeZoneParts(
+  value: string | Date | null | undefined,
+  timeZone = APP_TIME_ZONE,
+) {
+  const date = normalizeDate(value);
+  if (!date) {
+    return null;
+  }
+
+  const parts = new Intl.DateTimeFormat("sv-SE", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+
+  const getPart = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value ?? "";
+
+  return {
+    year: getPart("year"),
+    month: getPart("month"),
+    day: getPart("day"),
+    hour: getPart("hour"),
+    minute: getPart("minute"),
+  };
+}
+
+export function parseKstDateTimeInput(value: string | null | undefined) {
   if (!value) {
     return null;
   }
@@ -38,33 +65,29 @@ export function parseUtcDateTimeInput(value: string | null | undefined) {
     return null;
   }
 
-  return new Date(Date.UTC(year, month - 1, day, hours, minutes, 0, 0));
+  return new Date(Date.UTC(year, month - 1, day, hours - 9, minutes, 0, 0));
 }
 
-export function formatUtcDateTimeInput(
+export function formatKstDateTimeInput(
   value: string | Date | null | undefined,
 ) {
-  const date = normalizeDate(value);
-  if (!date) {
+  const parts = getTimeZoneParts(value);
+  if (!parts) {
     return "";
   }
 
-  return [
-    date.getUTCFullYear(),
-    padDateTimePart(date.getUTCMonth() + 1),
-    padDateTimePart(date.getUTCDate()),
-  ].join("-") + `T${padDateTimePart(date.getUTCHours())}:${padDateTimePart(date.getUTCMinutes())}`;
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
 }
 
-export function formatUtcMinuteDateTime(
+export function formatMinuteDateTimeInAppTimeZone(
   value: string | Date | null | undefined,
 ) {
-  const date = normalizeDate(value);
-  if (!date) {
+  const parts = getTimeZoneParts(value);
+  if (!parts) {
     return "정보 없음";
   }
 
-  return `${date.getUTCFullYear()}-${padDateTimePart(date.getUTCMonth() + 1)}-${padDateTimePart(date.getUTCDate())} ${padDateTimePart(date.getUTCHours())}:${padDateTimePart(date.getUTCMinutes())} UTC`;
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
 }
 
 export function formatDateTime(value: string | Date | null | undefined) {
@@ -80,7 +103,6 @@ export function formatDateTime(value: string | Date | null | undefined) {
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
-    timeZoneName: "short",
   }).format(date);
 }
 
@@ -101,25 +123,11 @@ export function formatDateTimeForDisplay(
   value: string | Date | null | undefined,
   timeZone = APP_TIME_ZONE,
 ) {
-  const date = normalizeDate(value);
-  if (!date) {
+  const parts = getTimeZoneParts(value, timeZone);
+  if (!parts) {
     return "정보 없음";
   }
-
-  const parts = new Intl.DateTimeFormat("sv-SE", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(date);
-
-  const getPart = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((part) => part.type === type)?.value ?? "";
-
-  return `${getPart("year")}-${getPart("month")}-${getPart("day")} ${getPart("hour")}:${getPart("minute")} UTC`;
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
 }
 
 export function toSentenceCase(value: string) {

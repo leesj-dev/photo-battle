@@ -5,8 +5,8 @@ import { CalendarDays } from "lucide-react";
 
 import {
   cn,
-  formatUtcDateTimeInput,
-  parseUtcDateTimeInput,
+  formatKstDateTimeInput,
+  parseKstDateTimeInput,
 } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
@@ -18,11 +18,14 @@ function pad(value: number) {
 }
 
 function formatDisplay(date: Date) {
-  const hours = date.getUTCHours();
+  const hours = Number(formatKstDateTimeInput(date).split("T")[1]?.split(":")[0] ?? "0");
   const period = hours < 12 ? "오전" : "오후";
   const displayHours = hours % 12 || 12;
+  const [datePart, timePart = "00:00"] = formatKstDateTimeInput(date).split("T");
+  const [year, month, day] = datePart.split("-");
+  const [, minute = "00"] = timePart.split(":");
 
-  return `${date.getUTCFullYear()}년 ${date.getUTCMonth() + 1}월 ${date.getUTCDate()}일 ${period} ${pad(displayHours)}:${pad(date.getUTCMinutes())} UTC`;
+  return `${year}년 ${Number(month)}월 ${Number(day)}일 ${period} ${pad(displayHours)}:${minute}`;
 }
 
 interface DateTimePickerProps {
@@ -43,10 +46,10 @@ function DateTimePicker({
   const [open, setOpen] = useState(false);
   const [draftValue, setDraftValue] = useState(value);
 
-  const selected = parseUtcDateTimeInput(draftValue);
-  const committed = parseUtcDateTimeInput(value);
+  const selected = parseKstDateTimeInput(draftValue);
+  const committed = parseKstDateTimeInput(value);
   const timeValue = selected
-    ? `${pad(selected.getUTCHours())}:${pad(selected.getUTCMinutes())}`
+    ? (formatKstDateTimeInput(selected).split("T")[1] ?? "00:00")
     : "00:00";
 
   return (
@@ -87,22 +90,25 @@ function DateTimePicker({
               }
 
               const base = selected ?? new Date();
+              const [baseHours, baseMinutes] = (
+                formatKstDateTimeInput(base).split("T")[1] ?? "00:00"
+              )
+                .split(":")
+                .map(Number);
               const merged = new Date(Date.UTC(
                 nextDate.getFullYear(),
                 nextDate.getMonth(),
                 nextDate.getDate(),
-                base.getUTCHours(),
-                base.getUTCMinutes(),
+                (Number.isNaN(baseHours) ? 0 : baseHours) - 9,
+                Number.isNaN(baseMinutes) ? 0 : baseMinutes,
                 0,
                 0,
               ));
-              setDraftValue(formatUtcDateTimeInput(merged));
+              setDraftValue(formatKstDateTimeInput(merged));
             }}
           />
           <div className="grid gap-2">
-            <span className="text-xs tracking-widest text-white/48">
-              시각 (UTC)
-            </span>
+            <span className="text-xs tracking-widest text-white/48">시각</span>
             <Input
               type="time"
               step="60"
@@ -110,16 +116,20 @@ function DateTimePicker({
               onChange={(event) => {
                 const [hours, minutes] = event.target.value.split(":").map(Number);
                 const base = selected ?? new Date();
+                const [baseYear, baseMonth, baseDay] = formatKstDateTimeInput(base)
+                  .split("T")[0]
+                  .split("-")
+                  .map(Number);
                 const merged = new Date(Date.UTC(
-                  base.getUTCFullYear(),
-                  base.getUTCMonth(),
-                  base.getUTCDate(),
-                  Number.isNaN(hours) ? 0 : hours,
+                  Number.isNaN(baseYear) ? 1970 : baseYear,
+                  (Number.isNaN(baseMonth) ? 1 : baseMonth) - 1,
+                  Number.isNaN(baseDay) ? 1 : baseDay,
+                  (Number.isNaN(hours) ? 0 : hours) - 9,
                   Number.isNaN(minutes) ? 0 : minutes,
                   0,
                   0,
                 ));
-                setDraftValue(formatUtcDateTimeInput(merged));
+                setDraftValue(formatKstDateTimeInput(merged));
               }}
             />
           </div>
