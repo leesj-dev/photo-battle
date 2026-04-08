@@ -1,7 +1,13 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  serverExternalPackages: ["exiftool-vendored", "exiftool-vendored.pl"],
+  outputFileTracingIncludes: {
+    "/*": [
+      "./node_modules/exiftool-vendored.pl/index.js",
+      "./node_modules/exiftool-vendored.pl/bin/**",
+    ],
+  },
 };
 
 export default nextConfig;
