@@ -3,6 +3,7 @@ import "server-only";
 import {
   DeleteObjectsCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -146,6 +147,18 @@ export async function downloadObject(bucket: string, key: string) {
     buffer: Buffer.from(await response.Body.transformToByteArray()),
     contentType: response.ContentType ?? null,
   };
+}
+
+export async function getObjectSize(bucket: string, key: string) {
+  const client = getR2Client();
+  const response = await client.send(
+    new HeadObjectCommand({
+      Bucket: bucket,
+      Key: key,
+    }),
+  );
+
+  return typeof response.ContentLength === "number" ? response.ContentLength : null;
 }
 
 export async function deleteObjects(bucket: string, keys: string[]) {

@@ -56,3 +56,13 @@ export async function createPublicImageBuffer(
 
   throw new Error("Unsupported image type. JPEG and HEIC only.");
 }
+
+export async function readImageDimensions(buffer: Buffer) {
+  const metadata = await sharp(buffer, { failOn: "none" }).metadata();
+
+  return {
+    width: typeof metadata.width === "number" ? metadata.width : null,
+    height: typeof metadata.height === "number" ? metadata.height : null,
+    orientation: typeof metadata.orientation === "number" ? metadata.orientation : null,
+  };
+}

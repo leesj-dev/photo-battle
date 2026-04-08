@@ -123,18 +123,29 @@ export interface QuizRankingResult {
   }>;
 }
 
+export interface ResultsParticipant {
+  personId: string;
+  studentId: string;
+  name: string;
+}
+
+export interface VoteBallotResult extends ResultsParticipant {
+  selectedPhotoIds: string[];
+}
+
+export interface VoteRankingResult extends ResultsParticipant {
+  votes: number;
+  photoId: string;
+  selectedBy: ResultsParticipant[];
+}
+
 export interface PublishedResultsPayload {
   generatedAt: string;
   summary: ResultsSummary;
   photos: ResultPhoto[];
   quizQuestions: ResultsQuizQuestion[];
-  voteRanking: Array<{
-    personId: string;
-    studentId: string;
-    name: string;
-    votes: number;
-    photoId: string;
-  }>;
+  voteBallots: VoteBallotResult[];
+  voteRanking: VoteRankingResult[];
   quizRanking: QuizRankingResult[];
   awards: AwardSlotResult[];
 }

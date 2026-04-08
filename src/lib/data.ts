@@ -1,6 +1,6 @@
 import "server-only";
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import {
@@ -42,6 +42,7 @@ import {
   createSignedUploadUrl,
   deleteObjects,
   downloadObject,
+  getObjectSize,
   uploadObject,
 } from "@/lib/r2";
 import type {
@@ -74,7 +75,24 @@ const EXIF_CAPTURED_AT_KEYS = [
 ] as const;
 
 function coerceExifNumber(value: unknown) {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  return null;
+}
+
+function coerceExifString(value: unknown) {
+  if (typeof value !== "string") {
+    return "";
+  }
+
+  return value.trim();
 }
 
 function buildPublicImagePath(publicToken: string) {
@@ -111,6 +129,22 @@ function formatResolutionLabel(width: number | null, height: number | null) {
   return megapixelLabel
     ? `${width}x${height} (${megapixelLabel})`
     : `${width}x${height}`;
+}
+
+function formatFileSizeLabel(bytes: number | null | undefined) {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) {
+    return "정보 없음";
+  }
+
+  if (bytes < 1024) {
+    return `${bytes}B`;
+  }
+
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)}KB`;
+  }
+
+  return `${(bytes / (1024 * 1024)).toFixed(2)}MB`;
 }
 
 function parseExifDate(value: unknown) {
@@ -151,11 +185,33 @@ function extractCapturedAt(exif: Record<string, unknown>) {
   return null;
 }
 
-function splitFallbackCameraLabel(fallbackCameraLabel: string) {
-  const parts = fallbackCameraLabel
-    .split("/")
+function buildCameraModelLabel(make: string, model: string) {
+  if (make && model) {
+    return model.toUpperCase().startsWith(make.toUpperCase())
+      ? model
+      : `${make} ${model}`;
+  }
+
+  return make || model || "";
+}
+
+function splitCameraLabelParts(cameraLabel: string) {
+  return cameraLabel
+    .split(/\s+\/\s+/)
     .map((part) => part.trim())
     .filter(Boolean);
+}
+
+function looksLikeLensLabel(value: string) {
+  return (
+    /\b\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?mm\b/i.test(value) ||
+    /\bf\/\d/i.test(value) ||
+    /\b(?:stm|usm|is|vr|oss|macro|tamron|sigma|summicron|summilux)\b/i.test(value)
+  );
+}
+
+function splitFallbackCameraLabel(fallbackCameraLabel: string) {
+  const parts = splitCameraLabelParts(fallbackCameraLabel);
 
   if (parts.length === 0) {
     return {
@@ -171,9 +227,24 @@ function splitFallbackCameraLabel(fallbackCameraLabel: string) {
     };
   }
 
+  if (parts.length === 2) {
+    const [first, second] = parts;
+    if (looksLikeLensLabel(second)) {
+      return {
+        cameraModelLabel: coerceDisplayLabel(first),
+        lensLabel: coerceDisplayLabel(second),
+      };
+    }
+
+    return {
+      cameraModelLabel: coerceDisplayLabel(buildCameraModelLabel(first, second)),
+      lensLabel: "정보 없음",
+    };
+  }
+
   return {
-    cameraModelLabel: parts.slice(0, -1).join(" "),
-    lensLabel: parts.at(-1) ?? "정보 없음",
+    cameraModelLabel: coerceDisplayLabel(buildCameraModelLabel(parts[0] ?? "", parts[1] ?? "")),
+    lensLabel: coerceDisplayLabel(parts.slice(2).join(" / ")),
   };
 }
 
@@ -186,58 +257,95 @@ function extractCameraModelLabel(
   exif: Record<string, unknown>,
   fallbackCameraLabel: string,
 ) {
-  const fallback = splitFallbackCameraLabel(fallbackCameraLabel);
-  if (fallback.cameraModelLabel !== "정보 없음") {
-    return fallback.cameraModelLabel;
+  const make = coerceExifString(exif.Make);
+  const model = coerceExifString(exif.Model);
+  const resolved = buildCameraModelLabel(make, model);
+  if (resolved) {
+    return coerceDisplayLabel(resolved);
   }
 
-  const make = typeof exif.Make === "string" ? exif.Make.trim() : "";
-  const model = typeof exif.Model === "string" ? exif.Model.trim() : "";
+  return splitFallbackCameraLabel(fallbackCameraLabel).cameraModelLabel;
+}
 
-  if (make && model) {
-    return coerceDisplayLabel(
-      model.toUpperCase().startsWith(make.toUpperCase())
-      ? model
-      : `${make} ${model}`,
-    );
+function formatNumericLabel(value: number) {
+  return String(Number(value.toFixed(2)));
+}
+
+function formatLensInfo(value: unknown) {
+  if (typeof value === "string" && value.trim()) {
+    return value.trim();
   }
 
-  if (model) {
-    return coerceDisplayLabel(model);
+  if (!Array.isArray(value)) {
+    return null;
   }
 
-  if (make) {
-    return coerceDisplayLabel(make);
+  const [minFocalRaw, maxFocalRaw, minApertureRaw, maxApertureRaw] = value;
+  const minFocal = coerceExifNumber(minFocalRaw);
+  const maxFocal = coerceExifNumber(maxFocalRaw);
+  const minAperture = coerceExifNumber(minApertureRaw);
+  const maxAperture = coerceExifNumber(maxApertureRaw);
+
+  const focalLabel = minFocal
+    ? maxFocal && maxFocal !== minFocal
+      ? `${formatNumericLabel(minFocal)}-${formatNumericLabel(maxFocal)}mm`
+      : `${formatNumericLabel(minFocal)}mm`
+    : null;
+  const apertureLabel = minAperture
+    ? maxAperture && maxAperture !== minAperture
+      ? `f/${formatNumericLabel(minAperture)}-${formatNumericLabel(maxAperture)}`
+      : `f/${formatNumericLabel(minAperture)}`
+    : null;
+
+  if (!focalLabel) {
+    return null;
   }
-  return "정보 없음";
+
+  return [focalLabel, apertureLabel].filter(Boolean).join(" ");
+}
+
+function extractLensDisplayValue(exif: Record<string, unknown>) {
+  const directLensLabel = [
+    exif.LensModel,
+    exif.LensType,
+    exif.LensID,
+    exif.LensSpec,
+    exif.Lens,
+  ]
+    .map((value) => coerceExifString(value))
+    .find(Boolean);
+
+  if (directLensLabel) {
+    return directLensLabel;
+  }
+
+  return formatLensInfo(exif.LensInfo);
 }
 
 function extractLensLabel(
   exif: Record<string, unknown>,
   fallbackCameraLabel: string,
 ) {
-  const fallback = splitFallbackCameraLabel(fallbackCameraLabel);
-  if (fallback.lensLabel !== "정보 없음") {
-    return fallback.lensLabel;
+  const lensLabel = extractLensDisplayValue(exif);
+  if (lensLabel) {
+    return coerceDisplayLabel(lensLabel);
   }
 
-  if (typeof exif.LensModel === "string" && exif.LensModel.trim()) {
-    return coerceDisplayLabel(exif.LensModel);
-  }
-
-  if (typeof exif.LensInfo === "string" && exif.LensInfo.trim()) {
-    return coerceDisplayLabel(exif.LensInfo);
-  }
-
-  return "정보 없음";
+  return splitFallbackCameraLabel(fallbackCameraLabel).lensLabel;
 }
 
 function extractAdminPhotoMetadata(
   exif: Record<string, unknown>,
   fallbackCameraLabel: string,
 ) {
-  let width = coerceExifNumber(exif.PixelXDimension) ?? coerceExifNumber(exif.ExifImageWidth);
-  let height = coerceExifNumber(exif.PixelYDimension) ?? coerceExifNumber(exif.ExifImageHeight);
+  let width =
+    coerceExifNumber(exif.PixelXDimension) ??
+    coerceExifNumber(exif.ExifImageWidth) ??
+    coerceExifNumber(exif.ImageWidth);
+  let height =
+    coerceExifNumber(exif.PixelYDimension) ??
+    coerceExifNumber(exif.ExifImageHeight) ??
+    coerceExifNumber(exif.ImageHeight);
   const exifOrientation = coerceExifNumber(exif.Orientation) ?? undefined;
   const normalized = normalizeImageDimensions(width, height, exifOrientation ?? undefined);
   width = normalized.width;
@@ -250,6 +358,60 @@ function extractAdminPhotoMetadata(
     fileSizeLabel: "정보 없음",
     capturedAt: extractCapturedAt(exif),
   };
+}
+
+function shouldReloadAdminPhotoMetadata(
+  metadata: ReturnType<typeof extractAdminPhotoMetadata>,
+) {
+  return (
+    metadata.cameraModelLabel === "정보 없음" ||
+    metadata.lensLabel === "정보 없음" ||
+    metadata.resolutionLabel === "정보 없음" ||
+    metadata.capturedAt === null
+  );
+}
+
+async function resolveAdminPhotoMetadata(input: {
+  exif: Record<string, unknown>;
+  fallbackCameraLabel: string;
+  focalLength: number | null;
+  focalLength35: number | null;
+  originalPath: string;
+  originalFilename: string;
+  uploadBucket: string;
+}) {
+  const initial = extractAdminPhotoMetadata(input.exif, input.fallbackCameraLabel);
+  const initialFocalLength35 = input.focalLength35 ?? input.focalLength;
+
+  if (!shouldReloadAdminPhotoMetadata(initial)) {
+    return {
+      ...initial,
+      cameraLabel: input.fallbackCameraLabel || "메타데이터 없음",
+      focalLength35: initialFocalLength35,
+    };
+  }
+
+  try {
+    const { buffer } = await downloadObject(input.uploadBucket, input.originalPath);
+    const extracted = await extractPhotoMetadata(buffer, input.originalFilename);
+    const resolved = extractAdminPhotoMetadata(
+      extracted.exif,
+      extracted.cameraLabel || input.fallbackCameraLabel,
+    );
+
+    return {
+      ...resolved,
+      cameraLabel:
+        extracted.cameraLabel || input.fallbackCameraLabel || "메타데이터 없음",
+      focalLength35: extracted.focalLength35 ?? extracted.focalLength ?? initialFocalLength35,
+    };
+  } catch {
+    return {
+      ...initial,
+      cameraLabel: input.fallbackCameraLabel || "메타데이터 없음",
+      focalLength35: initialFocalLength35,
+    };
+  }
 }
 
 const PHASE_WINDOWS: Array<{
@@ -782,6 +944,18 @@ async function buildPublicPhotosFromRows(
   }));
 }
 
+function ballotOrderHash(outingId: string, photoId: string) {
+  return createHash("sha256").update(`${outingId}:${photoId}`).digest("hex");
+}
+
+function sortRowsForBallot<T extends { id: string }>(rows: T[], outingId: string) {
+  return [...rows].sort((left, right) => {
+    const leftHash = ballotOrderHash(outingId, left.id);
+    const rightHash = ballotOrderHash(outingId, right.id);
+    return leftHash.localeCompare(rightHash) || left.id.localeCompare(right.id);
+  });
+}
+
 async function buildResultPhotosFromRows(
   rows: Array<{
     photo: {
@@ -876,6 +1050,7 @@ async function prepareResultsPayload(outingId: string) {
 
   const voteRows = await db
     .select({
+      voteSessionId: photoVotes.voteSessionId,
       photoId: photoVotes.photoId,
     })
     .from(photoVotes)
@@ -898,9 +1073,48 @@ async function prepareResultsPayload(outingId: string) {
     .where(eq(voteSessions.outingId, outingId));
 
   const voteCounts = new Map<string, number>();
+  const voteSelectionsByPhoto = new Map<
+    string,
+    Array<{
+      personId: string;
+      studentId: string;
+      name: string;
+    }>
+  >();
+  const voteBallotsBySession = new Map<string, string[]>();
+  const voteSessionIdentityMap = new Map(
+    voteSessionRows.map(({ session, person }) => [
+      session.id,
+      {
+        personId: person.id,
+        studentId: person.studentId,
+        name: person.name,
+      },
+    ]),
+  );
   for (const row of voteRows) {
     voteCounts.set(row.photoId, (voteCounts.get(row.photoId) ?? 0) + 1);
+
+    const selectedPhotoIds = voteBallotsBySession.get(row.voteSessionId) ?? [];
+    selectedPhotoIds.push(row.photoId);
+    voteBallotsBySession.set(row.voteSessionId, selectedPhotoIds);
+
+    const voter = voteSessionIdentityMap.get(row.voteSessionId);
+    if (!voter) {
+      continue;
+    }
+
+    const selectedBy = voteSelectionsByPhoto.get(row.photoId) ?? [];
+    selectedBy.push(voter);
+    voteSelectionsByPhoto.set(row.photoId, selectedBy);
   }
+
+  const voteBallots = voteSessionRows.map(({ session, person }) => ({
+    personId: person.id,
+    studentId: person.studentId,
+    name: person.name,
+    selectedPhotoIds: voteBallotsBySession.get(session.id) ?? [],
+  }));
 
   const voteRanking = sortVoteRanking(
     approvedRows.map(({ photo, person }) => ({
@@ -909,6 +1123,7 @@ async function prepareResultsPayload(outingId: string) {
       name: person.name,
       votes: voteCounts.get(photo.id) ?? 0,
       photoId: photo.id,
+      selectedBy: voteSelectionsByPhoto.get(photo.id) ?? [],
     })),
   );
 
@@ -982,6 +1197,7 @@ async function prepareResultsPayload(outingId: string) {
     },
     photos: resultPhotos,
     quizQuestions: quizQuestionsForResults,
+    voteBallots,
     voteRanking,
     quizRanking,
   };
@@ -1190,10 +1406,10 @@ export async function getVoteBallot(input: {
   const eligibleRows = person
     ? photoRows.filter((photo) => photo.ownerPersonId !== person.id)
     : photoRows;
+  const orderedRows = sortRowsForBallot(eligibleRows, activeOuting.id);
 
   return {
-    photos:
-      eligibleRows.length > 0 ? await buildPublicPhotosFromRows(eligibleRows) : [],
+    photos: orderedRows.length > 0 ? await buildPublicPhotosFromRows(orderedRows) : [],
   };
 }
 
@@ -1316,14 +1532,19 @@ export async function getAdminDashboardView(
 
     const adminPhotos = await Promise.all(
       rows.map(async (row) => {
-        const originalPreviewUrl = await createStorageSignedUrl(
-          row.photo.originalPath,
-          env.uploadBucket,
-        );
-        const metadata = extractAdminPhotoMetadata(
-          row.photo.exif,
-          row.photo.cameraLabel,
-        );
+        const [originalPreviewUrl, originalSizeBytes, metadata] = await Promise.all([
+          createStorageSignedUrl(row.photo.originalPath, env.uploadBucket),
+          getObjectSize(env.uploadBucket, row.photo.originalPath).catch(() => null),
+          resolveAdminPhotoMetadata({
+            exif: row.photo.exif,
+            fallbackCameraLabel: row.photo.cameraLabel,
+            focalLength: row.photo.focalLength,
+            focalLength35: row.photo.focalLength35,
+            originalPath: row.photo.originalPath,
+            originalFilename: row.photo.originalFilename,
+            uploadBucket: env.uploadBucket,
+          }),
+        ]);
 
         return {
           id: row.photo.id,
@@ -1335,14 +1556,14 @@ export async function getAdminDashboardView(
           reviewStatus: row.photo.reviewStatus,
           cropFree: row.photo.cropFree,
           quizCandidate: row.photo.quizCandidate,
-          cameraLabel: row.photo.cameraLabel || "메타데이터 없음",
+          cameraLabel: metadata.cameraLabel,
           cameraModelLabel: metadata.cameraModelLabel,
           lensLabel: metadata.lensLabel,
-          focalLabel: row.photo.focalLength35
-            ? `${roundedQuizAnswerMm(row.photo.focalLength35)}mm eq`
+          focalLabel: metadata.focalLength35
+            ? `${roundedQuizAnswerMm(metadata.focalLength35)}mm eq`
             : "화각 정보 없음",
           resolutionLabel: metadata.resolutionLabel,
-          fileSizeLabel: metadata.fileSizeLabel,
+          fileSizeLabel: formatFileSizeLabel(originalSizeBytes),
           capturedAt: metadata.capturedAt,
           originalPreviewUrl,
           publicPreviewUrl: row.photo.publicPath
@@ -1374,9 +1595,13 @@ export async function getAdminDashboardView(
       issues: [],
     };
   } catch (error) {
-    return mockAdmin([
-      error instanceof Error ? error.message : "관리자 데이터를 불러오지 못했습니다.",
-    ]);
+    return {
+      ...mockAdmin([
+        error instanceof Error ? error.message : "관리자 데이터를 불러오지 못했습니다.",
+      ]),
+      configured: true,
+      authenticated,
+    };
   }
 }
 
@@ -1507,7 +1732,7 @@ export async function finalizeSubmission(input: {
 
   for (const file of input.uploadedFiles) {
     const { buffer } = await downloadObject(env.uploadBucket, file.path);
-    const metadata = await extractPhotoMetadata(buffer);
+    const metadata = await extractPhotoMetadata(buffer, file.name);
 
     await db.insert(photos).values({
       id: randomUUID(),

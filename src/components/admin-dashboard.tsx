@@ -21,6 +21,8 @@ import type {
   OutingSchedule,
   OutingSummary,
   PublishedResultsPayload,
+  ResultsParticipant,
+  ResultPhoto,
   ReviewStatus,
 } from "@/lib/types";
 import {
@@ -128,6 +130,18 @@ function formatAdminCapturedAt(value: string | null | undefined) {
   return formatMinuteDateTimeInAppTimeZone(value);
 }
 
+function formatAdminPersonLabel(person: Pick<ResultsParticipant, "name">) {
+  return person.name;
+}
+
+function formatAdminPersonList(people: Array<Pick<ResultsParticipant, "personId" | "name">>) {
+  if (people.length === 0) {
+    return "-";
+  }
+
+  return people.map((person) => person.name).join(", ");
+}
+
 function normalizeAdminFocalLabel(value: string | null | undefined) {
   if (!value) {
     return "정보 없음";
@@ -207,6 +221,10 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
   const hasActiveOutingChange = activeOutingId !== savedActiveOutingId;
   const hasPendingSettingsChange = hasOutingChanges || hasActiveOutingChange;
   const activePhoto = photos[activePhotoIndex] ?? photos[0] ?? null;
+  const previewPhotoMap = useMemo(
+    () => new Map((preview?.photos ?? []).map((photo) => [photo.id, photo] as const)),
+    [preview],
+  );
 
   useEffect(() => {
     setActivePhotoIndex((current) =>
@@ -795,21 +813,99 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
         </div>
 
         {preview ? (
-          <div className="mt-6 grid gap-4 lg:grid-cols-2">
-            {preview.awards.map((award) => (
-              <article
-                key={award.slot}
-                className="rounded-3xl border border-white/8 bg-black/30 p-5"
-              >
-                <p className="text-xs uppercase tracking-widest text-white/42">
-                  {award.title}
-                </p>
-                <p className="mt-1 text-2xl font-semibold text-white">
-                  {award.winnerName}
-                </p>
-                <p className="mt-4 text-sm text-white/72">{award.scoreLabel}</p>
-              </article>
-            ))}
+          <div className="mt-6 grid gap-6">
+            <AdminResultsDetailSection title="1. 투표">
+              {preview.voteRanking.length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="min-w-full border-collapse text-left text-sm text-white">
+                    <thead>
+                      <tr className="border-b border-white/10 text-white/56">
+                        <th className="px-4 py-3 font-medium">순위</th>
+                        <th className="px-4 py-3 font-medium">사진</th>
+                        <th className="px-4 py-3 font-medium">출품자</th>
+                        <th className="px-4 py-3 font-medium">선택한 사람 수</th>
+                        <th className="px-4 py-3 font-medium">선택한 사람</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {preview.voteRanking.map((entry, index) => (
+                        <tr
+                          key={entry.photoId}
+                          className="border-b border-white/8 align-top last:border-b-0"
+                        >
+                          <td className="px-4 py-4 text-white/72">{index + 1}</td>
+                          <td className="px-4 py-4 text-white/82">
+                            <AdminResultPhotoCell photo={previewPhotoMap.get(entry.photoId)} />
+                          </td>
+                          <td className="px-4 py-4 whitespace-nowrap text-white/86">
+                            {formatAdminPersonLabel(entry)}
+                          </td>
+                          <td className="px-4 py-4 whitespace-nowrap text-white/82">
+                            {entry.selectedBy.length}
+                          </td>
+                          <td className="px-4 py-4 text-white/82">
+                            {formatAdminPersonList(entry.selectedBy)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="text-sm text-white/62">표시할 투표 순위가 없습니다.</p>
+              )}
+            </AdminResultsDetailSection>
+
+            <AdminResultsDetailSection title="2. 퀴즈">
+              {preview.quizRanking.length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="min-w-full border-collapse text-left text-sm text-white">
+                    <thead>
+                      <tr className="border-b border-white/10 text-white/56">
+                        <th className="px-4 py-3 font-medium">순위</th>
+                        <th className="px-4 py-3 font-medium">이름</th>
+                        {preview.quizQuestions.map((question) => (
+                          <th key={question.id} className="px-4 py-3 font-medium">
+                            Q{question.order}
+                          </th>
+                        ))}
+                        <th className="px-4 py-3 font-medium text-right">총 오차</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {preview.quizRanking.map((entry, index) => (
+                        <tr
+                          key={entry.personId}
+                          className="border-b border-white/8 last:border-b-0"
+                        >
+                          <td className="px-4 py-4 text-white/72">{index + 1}</td>
+                          <td className="px-4 py-4 whitespace-nowrap text-white/86">
+                            {formatAdminPersonLabel(entry)}
+                          </td>
+                          {preview.quizQuestions.map((question) => {
+                            const answer = entry.answers.find(
+                              (item) => item.questionId === question.id,
+                            );
+                            return (
+                              <td key={question.id} className="px-4 py-4 text-white/82">
+                                {answer?.guessedMm === null || answer?.guessedMm === undefined
+                                  ? "-"
+                                  : `${Math.round(answer.guessedMm)}mm`}
+                              </td>
+                            );
+                          })}
+                          <td className="px-4 py-4 text-right text-white/82">
+                            {entry.totalError.toFixed(2)}°
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="text-sm text-white/62">표시할 퀴즈 순위가 없습니다.</p>
+              )}
+            </AdminResultsDetailSection>
           </div>
         ) : (
           <p className="mt-6 text-sm text-white/62">
@@ -873,6 +969,37 @@ function PhaseDateGrid({
   );
 }
 
+function AdminResultsDetailSection({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="rounded-3xl border border-white/8 bg-black/20 p-5">
+      <h3 className="text-lg font-semibold text-white">{title}</h3>
+      <div className="mt-4">{children}</div>
+    </section>
+  );
+}
+
+function AdminResultPhotoCell({ photo }: { photo: ResultPhoto | undefined }) {
+  return (
+    <div>
+      {photo ? (
+        <img
+          src={photo.imageSrc}
+          alt={photo.title}
+          className="block max-h-28 max-w-36 object-contain"
+        />
+      ) : (
+        <div className="text-xs text-white/42">사진 없음</div>
+      )}
+    </div>
+  );
+}
+
 function PhotoReviewInspector({
   photo,
   onReviewStatusChange,
@@ -898,7 +1025,7 @@ function PhotoReviewInspector({
             <h3 className="text-2xl font-semibold text-white">{photo.name}</h3>
           </div>
           <p className="text-sm text-white/56">
-            {formatAdminCapturedAt(photo.capturedAt)} · {photo.fileSizeLabel}
+            {formatAdminCapturedAt(photo.capturedAt)}
           </p>
         </div>
         <div className="mt-4 grid gap-2 grid-cols-2 lg:grid-cols-4">
@@ -953,23 +1080,9 @@ function PhotoReviewInspector({
 }
 
 function buildPhotoSpecs(photo: AdminDashboardView["photos"][number]) {
-  const fallbackParts = photo.cameraLabel
-    .split("/")
-    .map((part) => part.trim())
-    .filter(Boolean);
-  const fallbackCamera =
-    fallbackParts.length >= 2 ? fallbackParts.slice(0, -1).join(" ") : null;
-  const fallbackLens = fallbackParts.length >= 2 ? fallbackParts.at(-1) : null;
-
   return {
-    camera:
-      (fallbackCamera && fallbackCamera !== "메타데이터 없음"
-        ? fallbackCamera
-        : photo.cameraModelLabel) || "정보 없음",
-    lens:
-      (fallbackLens && fallbackLens !== "메타데이터 없음"
-        ? fallbackLens
-        : photo.lensLabel) || "정보 없음",
+    camera: photo.cameraModelLabel || "정보 없음",
+    lens: photo.lensLabel || "정보 없음",
     focal: normalizeAdminFocalLabel(photo.focalLabel),
   };
 }
