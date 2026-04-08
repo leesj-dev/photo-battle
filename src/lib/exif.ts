@@ -1,9 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { unlink, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
-
-import { exiftool } from "exiftool-vendored";
 
 import { readImageDimensions } from "@/lib/image";
 
@@ -13,6 +9,16 @@ export interface ExtractedMetadata {
   focalLength: number | null;
   focalLength35: number | null;
 }
+
+const WASM_PATH = path.join(
+  process.cwd(),
+  "node_modules",
+  "@6over3",
+  "zeroperl-ts",
+  "dist",
+  "cjs",
+  "zeroperl.wasm",
+);
 
 const EXIFTOOL_KEYS = [
   "Make",
@@ -39,7 +45,48 @@ const EXIFTOOL_KEYS = [
   "DateTime",
 ] as const;
 
-function normalizeExifToolValue(value: unknown): unknown {
+type ExifToolJsonRecord = Record<string, unknown>;
+
+let wasmBufferPromise: Promise<Buffer> | null = null;
+let parseMetadataPromise: Promise<
+  typeof import("@uswriting/exiftool").parseMetadata
+> | null = null;
+let exifToolQueue = Promise.resolve();
+
+function getWasmBuffer() {
+  if (!wasmBufferPromise) {
+    wasmBufferPromise = readFile(WASM_PATH);
+  }
+
+  return wasmBufferPromise;
+}
+
+async function getParseMetadata() {
+  if (!parseMetadataPromise) {
+    parseMetadataPromise = import("@uswriting/exiftool").then((module) => module.parseMetadata);
+  }
+
+  return parseMetadataPromise;
+}
+
+async function withExifToolLock<T>(run: () => Promise<T>) {
+  const previous = exifToolQueue;
+  let release!: () => void;
+
+  exifToolQueue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  await previous;
+
+  try {
+    return await run();
+  } finally {
+    release();
+  }
+}
+
+function normalizeExifValue(value: unknown): unknown {
   if (value == null) {
     return undefined;
   }
@@ -58,7 +105,7 @@ function normalizeExifToolValue(value: unknown): unknown {
 
   if (Array.isArray(value)) {
     const normalized = value
-      .map((entry) => normalizeExifToolValue(entry))
+      .map((entry) => normalizeExifValue(entry))
       .filter((entry) => entry !== undefined);
 
     return normalized.length > 0 ? normalized : undefined;
@@ -88,30 +135,76 @@ function normalizeExifToolValue(value: unknown): unknown {
   return undefined;
 }
 
-async function readExifWithExifTool(
+async function readExifWithWasmExifTool(
   buffer: Buffer,
   originalFilename?: string,
 ): Promise<Record<string, unknown>> {
-  const safeFilename = path.basename(originalFilename ?? "photo.jpg");
-  const tempPath = path.join(
-    os.tmpdir(),
-    `${randomUUID()}-${safeFilename}`,
-  );
+  const parseMetadata = await getParseMetadata();
 
-  await writeFile(tempPath, buffer);
+  return withExifToolLock(async () => {
+    const scopedGlobal = globalThis as typeof globalThis & {
+      window?: object;
+      document?: object;
+    };
+    const mutableGlobal = scopedGlobal as Record<string, unknown>;
+    const previousWindow = Object.getOwnPropertyDescriptor(scopedGlobal, "window");
+    const previousDocument = Object.getOwnPropertyDescriptor(scopedGlobal, "document");
 
-  try {
-    const tags = await exiftool.read(tempPath);
+    try {
+      Object.defineProperty(scopedGlobal, "window", {
+        configurable: true,
+        enumerable: false,
+        writable: true,
+        value: {},
+      });
+      Object.defineProperty(scopedGlobal, "document", {
+        configurable: true,
+        enumerable: false,
+        writable: true,
+        value: {},
+      });
 
-    return Object.fromEntries(
-      EXIFTOOL_KEYS.flatMap((key) => {
-        const value = normalizeExifToolValue(tags[key]);
-        return value === undefined ? [] : [[key, value] as const];
-      }),
-    );
-  } finally {
-    await unlink(tempPath).catch(() => {});
-  }
+      const result = await parseMetadata<ExifToolJsonRecord[]>(
+        {
+          name: originalFilename?.trim() || "photo.jpg",
+          data: buffer,
+        },
+        {
+          args: ["-json", "-n", ...EXIFTOOL_KEYS.map((key) => `-${key}`)],
+          fetch: async () => new Response(new Uint8Array(await getWasmBuffer())),
+          transform: (raw) => JSON.parse(raw) as ExifToolJsonRecord[],
+        },
+      );
+
+      if (!result.success) {
+        throw new Error(result.error || "Failed to parse EXIF metadata");
+      }
+
+      const first = Array.isArray(result.data) ? result.data[0] : undefined;
+      if (!first || typeof first !== "object") {
+        return {};
+      }
+
+      return Object.fromEntries(
+        Object.entries(first).flatMap(([key, value]) => {
+          const normalized = normalizeExifValue(value);
+          return normalized === undefined ? [] : [[key, normalized] as const];
+        }),
+      );
+    } finally {
+      if (previousWindow) {
+        Object.defineProperty(scopedGlobal, "window", previousWindow);
+      } else {
+        delete mutableGlobal.window;
+      }
+
+      if (previousDocument) {
+        Object.defineProperty(scopedGlobal, "document", previousDocument);
+      } else {
+        delete mutableGlobal.document;
+      }
+    }
+  });
 }
 
 function coerceExifNumber(value: unknown) {
@@ -213,7 +306,7 @@ export async function extractPhotoMetadata(
   originalFilename?: string,
 ): Promise<ExtractedMetadata> {
   const [exif, imageMetadata] = await Promise.all([
-    readExifWithExifTool(buffer, originalFilename).catch(() => ({})),
+    readExifWithWasmExifTool(buffer, originalFilename).catch(() => ({})),
     readImageDimensions(buffer).catch(() => ({
       width: null,
       height: null,

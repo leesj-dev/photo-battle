@@ -1,12 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["exiftool-vendored", "exiftool-vendored.pl"],
+  serverExternalPackages: ["@uswriting/exiftool", "@6over3/zeroperl-ts"],
   outputFileTracingIncludes: {
-    "/*": [
-      "./node_modules/exiftool-vendored.pl/index.js",
-      "./node_modules/exiftool-vendored.pl/bin/**",
-    ],
+    "/*": ["./node_modules/@6over3/zeroperl-ts/dist/cjs/zeroperl.wasm"],
   },
 };
 
