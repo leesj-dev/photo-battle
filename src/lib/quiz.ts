@@ -37,6 +37,7 @@ interface VoteRankingSortable {
   studentId: string;
   name: string;
   votes: number;
+  totalVotesReceived: number;
   photoId: string;
 }
 
@@ -105,7 +106,21 @@ export function buildAwards(
 }
 
 export function sortVoteRanking<T extends VoteRankingSortable>(entries: T[]) {
-  return [...entries].sort((a, b) => b.votes - a.votes || a.name.localeCompare(b.name));
+  return [...entries].sort((a, b) => {
+    if (a.votes !== b.votes) {
+      return b.votes - a.votes;
+    }
+
+    if (a.totalVotesReceived !== b.totalVotesReceived) {
+      return b.totalVotesReceived - a.totalVotesReceived;
+    }
+
+    return (
+      a.name.localeCompare(b.name) ||
+      a.studentId.localeCompare(b.studentId) ||
+      a.photoId.localeCompare(b.photoId)
+    );
+  });
 }
 
 export function sortQuizRanking<T extends QuizRankingSortable>(entries: T[]) {

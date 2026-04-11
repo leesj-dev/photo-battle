@@ -1116,12 +1116,21 @@ async function prepareResultsPayload(outingId: string) {
     selectedPhotoIds: voteBallotsBySession.get(session.id) ?? [],
   }));
 
+  const totalVotesByPersonId = new Map<string, number>();
+  for (const { photo, person } of approvedRows) {
+    totalVotesByPersonId.set(
+      person.id,
+      (totalVotesByPersonId.get(person.id) ?? 0) + (voteCounts.get(photo.id) ?? 0),
+    );
+  }
+
   const voteRanking = sortVoteRanking(
     approvedRows.map(({ photo, person }) => ({
       personId: person.id,
       studentId: person.studentId,
       name: person.name,
       votes: voteCounts.get(photo.id) ?? 0,
+      totalVotesReceived: totalVotesByPersonId.get(person.id) ?? 0,
       photoId: photo.id,
       selectedBy: voteSelectionsByPhoto.get(photo.id) ?? [],
     })),

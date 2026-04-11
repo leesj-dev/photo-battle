@@ -135,6 +135,7 @@ export interface VoteBallotResult extends ResultsParticipant {
 
 export interface VoteRankingResult extends ResultsParticipant {
   votes: number;
+  totalVotesReceived: number;
   photoId: string;
   selectedBy: ResultsParticipant[];
 }
