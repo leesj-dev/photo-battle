@@ -4,6 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 
+import { ResultsBoard } from "@/components/results-board";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DateTimePicker } from "@/components/ui/date-time-picker";
@@ -22,9 +23,11 @@ import type {
   OutingSummary,
   PublishedResultsPayload,
   ResultsParticipant,
+  ResultsView,
   ResultPhoto,
   ReviewStatus,
 } from "@/lib/types";
+import { formatAverageQuizError } from "@/lib/quiz";
 import {
   formatKstDateTimeInput,
   formatMinuteDateTimeInAppTimeZone,
@@ -170,6 +173,28 @@ function shouldHandleReviewNavigationKey(target: EventTarget | null) {
   );
 }
 
+function buildAdminResultsPreviewView(
+  preview: PublishedResultsPayload,
+  activeOuting: OutingSummary | null,
+): ResultsView {
+  return {
+    configured: true,
+    published: true,
+    currentPhase: "results",
+    outing: activeOuting,
+    phaseLabel: "결과 발표 미리보기",
+    summary: preview.summary,
+    voters: preview.voters,
+    photoSubmitters: preview.photoSubmitters,
+    photos: preview.photos,
+    quizPhotos: preview.quizPhotos,
+    quizQuestions: preview.quizQuestions,
+    quizRanking: preview.quizRanking,
+    awards: preview.awards,
+    issues: [],
+  };
+}
+
 export function AdminDashboard({ view }: { view: AdminDashboardView }) {
   const initialOutingForm = outingToForm(view.activeOuting ?? view.outings[0] ?? null);
   const initialSavedActiveOutingId =
@@ -224,6 +249,13 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
   const previewPhotoMap = useMemo(
     () => new Map((preview?.photos ?? []).map((photo) => [photo.id, photo] as const)),
     [preview],
+  );
+  const resultsPreviewView = useMemo(
+    () =>
+      preview
+        ? buildAdminResultsPreviewView(preview, view.activeOuting ?? view.outings[0] ?? null)
+        : null,
+    [preview, view.activeOuting, view.outings],
   );
 
   useEffect(() => {
@@ -505,10 +537,11 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
   async function refreshPreparedResults(options?: { silent?: boolean }) {
     if (previewRefreshInFlightRef.current) {
       previewRefreshQueuedRef.current = true;
-      return;
+      return false;
     }
 
     previewRefreshInFlightRef.current = true;
+    let success = false;
 
     try {
       const response = await fetch("/api/admin/results/prepare", {
@@ -525,6 +558,7 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
       if (!options?.silent) {
         setMessage("현재 출사 기준 집계 결과를 갱신했습니다.");
       }
+      success = true;
     } catch (error) {
       const nextError =
         error instanceof Error ? error.message : "결과 집계에 실패했습니다.";
@@ -540,6 +574,8 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
       previewRefreshQueuedRef.current = false;
       void refreshPreparedResults({ silent: true });
     }
+
+    return success;
   }
 
   function publishResults() {
@@ -869,7 +905,7 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
                             Q{question.order}
                           </th>
                         ))}
-                        <th className="px-4 py-3 font-medium text-right">총 오차</th>
+                        <th className="px-4 py-3 font-medium text-right">평균 오차</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -895,7 +931,10 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
                             );
                           })}
                           <td className="px-4 py-4 text-right text-white/82">
-                            {entry.totalError.toFixed(2)}°
+                            {formatAverageQuizError(
+                              entry.totalError,
+                              preview.quizQuestions.length,
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -917,6 +956,17 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
           <p className="mt-4 text-sm text-amber-200/74">{previewError}</p>
         ) : null}
       </section>
+
+      {resultsPreviewView ? (
+        <section className="rounded-4xl border border-white/10 bg-white/3 p-6">
+          <h2 className="text-3xl font-semibold text-white">
+            Publish 화면 미리보기
+          </h2>
+          <div className="mt-6">
+            <ResultsBoard view={resultsPreviewView} />
+          </div>
+        </section>
+      ) : null}
 
       {message ? <p className="text-sm text-white/72">{message}</p> : null}
       {view.issues.length > 0 ? (

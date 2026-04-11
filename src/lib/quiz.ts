@@ -32,6 +32,14 @@ export function aovErrorForGuess(guessMm: number, answerMm: number) {
   );
 }
 
+export function formatAverageQuizError(totalError: number, questionCount: number) {
+  if (questionCount <= 0) {
+    return "-";
+  }
+
+  return `${(totalError / questionCount).toFixed(2)}°`;
+}
+
 interface VoteRankingSortable {
   personId: string;
   studentId: string;
@@ -57,6 +65,15 @@ function findNextUnawardedEntry<T extends { personId: string }>(
   return entries.find((entry) => !awardedPeople.has(entry.personId));
 }
 
+function hasVoteTieForAward(
+  ranking: PublishedResultsPayload["voteRanking"],
+  winner: PublishedResultsPayload["voteRanking"][number],
+) {
+  return ranking.some(
+    (entry) => entry.personId !== winner.personId && entry.votes === winner.votes,
+  );
+}
+
 export function buildAwards(
   payload: Omit<PublishedResultsPayload, "awards">,
   photoMap: Map<string, PublicPhoto>,
@@ -80,6 +97,9 @@ export function buildAwards(
         winnerName: winner.name,
         winnerStudentId: winner.studentId,
         scoreLabel: `${winner.votes}표`,
+        secondaryScoreLabel: hasVoteTieForAward(payload.voteRanking, winner)
+          ? `총 득표 ${winner.totalVotesReceived}표`
+          : undefined,
         photo: photoMap.get(winner.photoId),
       });
       continue;
@@ -98,7 +118,10 @@ export function buildAwards(
       title: slot.title,
       winnerName: winner.name,
       winnerStudentId: winner.studentId,
-      scoreLabel: `총 오차 ${winner.totalError.toFixed(2)}°`,
+      scoreLabel: `평균 오차 ${formatAverageQuizError(
+        winner.totalError,
+        payload.quizQuestions.length,
+      )}`,
     });
   }
 

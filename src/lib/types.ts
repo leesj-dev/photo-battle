@@ -94,6 +94,7 @@ export interface AwardSlotResult {
   winnerName: string;
   winnerStudentId: string;
   scoreLabel: string;
+  secondaryScoreLabel?: string;
   photo?: PublicPhoto;
 }
 
@@ -143,7 +144,10 @@ export interface VoteRankingResult extends ResultsParticipant {
 export interface PublishedResultsPayload {
   generatedAt: string;
   summary: ResultsSummary;
+  voters: ResultsParticipant[];
+  photoSubmitters: ResultsParticipant[];
   photos: ResultPhoto[];
+  quizPhotos: ResultPhoto[];
   quizQuestions: ResultsQuizQuestion[];
   voteBallots: VoteBallotResult[];
   voteRanking: VoteRankingResult[];
@@ -158,7 +162,10 @@ export interface ResultsView {
   outing: OutingSummary | null;
   phaseLabel: string;
   summary: ResultsSummary;
+  voters: ResultsParticipant[];
+  photoSubmitters: ResultsParticipant[];
   photos: ResultPhoto[];
+  quizPhotos: ResultPhoto[];
   quizQuestions: ResultsQuizQuestion[];
   quizRanking: QuizRankingResult[];
   awards: AwardSlotResult[];

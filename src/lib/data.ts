@@ -54,6 +54,7 @@ import type {
   PublishedResultsPayload,
   PublicPhoto,
   ResultPhoto,
+  ResultsParticipant,
   ResultsView,
   SubmissionLookup,
   VoteView,
@@ -97,6 +98,52 @@ function coerceExifString(value: unknown) {
 
 function buildPublicImagePath(publicToken: string) {
   return `public/${publicToken}.jpg`;
+}
+
+function toResultsParticipant(person: {
+  id: string;
+  studentId: string;
+  name: string;
+}): ResultsParticipant {
+  return {
+    personId: person.id,
+    studentId: person.studentId,
+    name: person.name,
+  };
+}
+
+function getStudentYearSortKey(studentId: string) {
+  const match = studentId.match(/^(\d{4})/);
+  return match ? match[1] : "9999";
+}
+
+function compareResultsPeopleOrder(
+  left: Pick<ResultsParticipant, "studentId" | "name">,
+  right: Pick<ResultsParticipant, "studentId" | "name">,
+) {
+  return (
+    getStudentYearSortKey(left.studentId).localeCompare(
+      getStudentYearSortKey(right.studentId),
+      "ko-KR",
+      { numeric: true },
+    ) ||
+    left.name.localeCompare(right.name, "ko-KR") ||
+    left.studentId.localeCompare(right.studentId, "ko-KR", { numeric: true })
+  );
+}
+
+function uniqueResultsParticipants(
+  participants: ResultsParticipant[],
+): ResultsParticipant[] {
+  const map = new Map<string, ResultsParticipant>();
+
+  for (const participant of participants) {
+    if (!map.has(participant.personId)) {
+      map.set(participant.personId, participant);
+    }
+  }
+
+  return [...map.values()].sort(compareResultsPeopleOrder);
 }
 
 function normalizeImageDimensions(
@@ -696,6 +743,11 @@ function mockResults(issues = defaultIssues()): ResultsView {
     photoId: question.photoId,
     answerMm: question.answerMm,
   }));
+  const mockParticipants = Array.from({ length: 12 }, (_, index) => ({
+    personId: `mock-person-${index + 1}`,
+    studentId: `2024${String(index + 1).padStart(4, "0")}`,
+    name: `예시 참가자 ${index + 1}`,
+  }));
 
   return {
     configured: false,
@@ -707,7 +759,14 @@ function mockResults(issues = defaultIssues()): ResultsView {
       totalVoters: 12,
       totalPhotoSubmitters: 8,
     },
+    voters: mockParticipants,
+    photoSubmitters: mockParticipants.slice(0, 8),
     photos: mockPhotos.map((photo, index) => ({
+      ...photo,
+      photographerName: `예시 참가자 ${index + 1}`,
+      photographerStudentId: `2024${String(index + 1).padStart(4, "0")}`,
+    })),
+    quizPhotos: mockPhotos.map((photo, index) => ({
       ...photo,
       photographerName: `예시 참가자 ${index + 1}`,
       photographerStudentId: `2024${String(index + 1).padStart(4, "0")}`,
@@ -757,7 +816,7 @@ function mockResults(issues = defaultIssues()): ResultsView {
         title: "퀴즈 1위",
         winnerName: "예시 퀴즈러",
         winnerStudentId: "20240002",
-        scoreLabel: "총 오차 1.12°",
+        scoreLabel: "평균 오차 0.37°",
       },
     ],
     issues,
@@ -960,9 +1019,13 @@ async function buildResultPhotosFromRows(
   rows: Array<{
     photo: {
       id: string;
+      createdAt: Date;
       publicToken: string;
       publicPath: string | null;
       focalLength35: number | null;
+    };
+    batch: {
+      submittedAt: Date;
     };
     person: {
       name: string;
@@ -987,6 +1050,43 @@ async function buildResultPhotosFromRows(
       ? `${rows[index].person.name}님의 사진`
       : photo.title,
   }));
+}
+
+function sortResultRowsForDisplay<
+  T extends {
+    photo: {
+      id: string;
+      createdAt: Date;
+    };
+    batch: {
+      submittedAt: Date;
+    };
+    person: {
+      studentId: string;
+      name: string;
+    };
+  },
+>(rows: T[]) {
+  return [...rows].sort((left, right) => {
+    const participantDiff = compareResultsPeopleOrder(left.person, right.person);
+    if (participantDiff !== 0) {
+      return participantDiff;
+    }
+
+    const submittedAtDiff =
+      left.batch.submittedAt.getTime() - right.batch.submittedAt.getTime();
+    if (submittedAtDiff !== 0) {
+      return submittedAtDiff;
+    }
+
+    const createdAtDiff =
+      left.photo.createdAt.getTime() - right.photo.createdAt.getTime();
+    if (createdAtDiff !== 0) {
+      return createdAtDiff;
+    }
+
+    return left.photo.id.localeCompare(right.photo.id);
+  });
 }
 
 async function createOrUpdatePublicCopy(photoId: string) {
@@ -1038,16 +1138,23 @@ async function prepareResultsPayload(outingId: string) {
     .from(quizQuestions)
     .where(eq(quizQuestions.outingId, outingId))
     .orderBy(asc(quizQuestions.order));
-  const [photoSubmitterCount] = await db
-    .select({ value: sql<number>`count(distinct ${submissionBatches.personId})` })
-    .from(submissionBatches)
-    .where(
-      and(
-        eq(submissionBatches.outingId, outingId),
-        eq(submissionBatches.status, "active"),
-      ),
-    );
-
+  const questionPhotoIds = questionRows.map((question) => question.photoId);
+  const quizQuestionRows =
+    questionPhotoIds.length > 0
+      ? await db
+          .select({
+            photo: photos,
+            batch: submissionBatches,
+            person: people,
+          })
+          .from(photos)
+          .innerJoin(
+            submissionBatches,
+            eq(photos.submissionBatchId, submissionBatches.id),
+          )
+          .innerJoin(people, eq(submissionBatches.personId, people.id))
+          .where(inArray(photos.id, questionPhotoIds))
+      : [];
   const voteRows = await db
     .select({
       voteSessionId: photoVotes.voteSessionId,
@@ -1071,6 +1178,12 @@ async function prepareResultsPayload(outingId: string) {
     .from(voteSessions)
     .innerJoin(people, eq(voteSessions.personId, people.id))
     .where(eq(voteSessions.outingId, outingId));
+  const voters = uniqueResultsParticipants(
+    voteSessionRows.map(({ person }) => toResultsParticipant(person)),
+  );
+  const photoSubmitters = uniqueResultsParticipants(
+    approvedRows.map(({ person }) => toResultsParticipant(person)),
+  );
 
   const voteCounts = new Map<string, number>();
   const voteSelectionsByPhoto = new Map<
@@ -1139,10 +1252,24 @@ async function prepareResultsPayload(outingId: string) {
   const approvedRowsByPhotoId = new Map(
     approvedRows.map((row) => [row.photo.id, row]),
   );
-  const rankedApprovedRows = voteRanking
-    .map((entry) => approvedRowsByPhotoId.get(entry.photoId))
-    .filter((row): row is (typeof approvedRows)[number] => Boolean(row));
-  const resultPhotos = await buildResultPhotosFromRows(rankedApprovedRows);
+  const quizQuestionRowsByPhotoId = new Map(
+    quizQuestionRows.map((row) => [row.photo.id, row]),
+  );
+  const extraQuizRows = questionRows
+    .map((question) => quizQuestionRowsByPhotoId.get(question.photoId))
+    .filter((row): row is (typeof quizQuestionRows)[number] => {
+      if (!row) {
+        return false;
+      }
+
+      return !approvedRowsByPhotoId.has(row.photo.id);
+    });
+  const resultPhotos = await buildResultPhotosFromRows(
+    sortResultRowsForDisplay(approvedRows),
+  );
+  const quizPhotos = await buildResultPhotosFromRows(
+    sortResultRowsForDisplay([...approvedRows, ...extraQuizRows]),
+  );
   const photoMap = new Map(resultPhotos.map((photo) => [photo.id, photo]));
   const quizQuestionsForResults = questionRows.map((question) => ({
     id: question.id,
@@ -1201,10 +1328,13 @@ async function prepareResultsPayload(outingId: string) {
   const basePayload = {
     generatedAt: new Date().toISOString(),
     summary: {
-      totalVoters: voteSessionRows.length,
-      totalPhotoSubmitters: photoSubmitterCount?.value ?? 0,
+      totalVoters: voters.length,
+      totalPhotoSubmitters: photoSubmitters.length,
     },
+    voters,
+    photoSubmitters,
     photos: resultPhotos,
+    quizPhotos,
     quizQuestions: quizQuestionsForResults,
     voteBallots,
     voteRanking,
@@ -1460,7 +1590,10 @@ export async function getResultsView(): Promise<ResultsView> {
       outing: outingSummary,
       phaseLabel: PHASE_LABELS[outingSummary.resolvedPhase],
       summary: payload?.summary ?? mockResults([]).summary,
+      voters: payload?.voters ?? [],
+      photoSubmitters: payload?.photoSubmitters ?? [],
       photos: payload?.photos ?? [],
+      quizPhotos: payload?.quizPhotos ?? [],
       quizQuestions: payload?.quizQuestions ?? [],
       quizRanking: payload?.quizRanking ?? [],
       awards: payload?.awards ?? [],

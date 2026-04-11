@@ -1,21 +1,14 @@
 /* eslint-disable @next/next/no-img-element */
 
 import { ResultsPhotoCarousel } from "@/components/results-photo-carousel";
-import type { QuizRankingResult, ResultsView } from "@/lib/types";
+import { formatAverageQuizError } from "@/lib/quiz";
+import type { QuizRankingResult, ResultsParticipant, ResultsView } from "@/lib/types";
 
 const RESULTS_IMAGE_BACKGROUND =
   "bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.08),transparent_40%),linear-gradient(135deg,#080808,#1a1a1a)]";
 
 function formatQuizGuess(value: number | null) {
   return value === null ? "-" : `${Math.round(value)}mm`;
-}
-
-function formatAverageQuizError(totalError: number, questionCount: number) {
-  if (questionCount <= 0) {
-    return "-";
-  }
-
-  return `${(totalError / questionCount).toFixed(2)}°`;
 }
 
 function medalForRank(index: number) {
@@ -47,6 +40,45 @@ function findQuizAwardRows(view: ResultsView) {
     );
 }
 
+function ParticipantRosterPanel({
+  title,
+  people,
+}: {
+  title: string;
+  people: ResultsParticipant[];
+}) {
+  return (
+    <article className="min-w-0 pt-6">
+      <div className="flex items-end justify-between gap-4 border-b border-white/10 pb-5">
+        <div className="min-w-0">
+          <h3 className="text-lg font-semibold text-white">{title}</h3>
+        </div>
+        <p className="shrink-0 text-right text-3xl font-semibold text-white">
+          {people.length}
+          <span className="ml-1 text-sm font-medium text-white/48">명</span>
+        </p>
+      </div>
+
+      {people.length > 0 ? (
+        <div className="mt-5 max-h-92 overflow-y-auto pr-1">
+          <ul className="grid grid-cols-2 gap-x-5 gap-y-3 sm:grid-cols-3">
+            {people.map((person) => (
+              <li
+                key={person.personId}
+                className="border-b border-white/8 pb-3"
+              >
+                <p className="truncate text-sm font-medium text-white/90">{person.name}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <p className="mt-4 text-sm text-white/50">표시할 참여자 정보가 없습니다.</p>
+      )}
+    </article>
+  );
+}
+
 export function ResultsBoard({ view }: { view: ResultsView }) {
   if (!view.published) {
     return (
@@ -59,27 +91,32 @@ export function ResultsBoard({ view }: { view: ResultsView }) {
 
   const voteAwards = view.awards.filter((award) => award.category === "vote");
   const quizAwardRows = findQuizAwardRows(view);
-  const photoById = new Map(view.photos.map((photo) => [photo.id, photo] as const));
+  const quizPhotoById = new Map(view.quizPhotos.map((photo) => [photo.id, photo] as const));
 
   return (
     <div className="grid gap-10">
       <section className="min-w-0 border border-white/10 bg-white/3 p-5 sm:p-8">
         <div className="border-b border-white/10 pb-6">
-          <h2 className="text-3xl font-semibold text-white">1. 총계</h2>
+          <h2 className="text-3xl font-semibold text-white">1. 참여 현황</h2>
         </div>
-        <div className="mt-6 grid gap-4 md:grid-cols-2">
-          <article className="border border-white/10 bg-white/4 p-6">
-            <p className="text-sm text-white/60">총 투표자 수</p>
-            <p className="mt-3 text-4xl font-semibold text-white">
-              {view.summary.totalVoters}
-            </p>
-          </article>
-          <article className="border border-white/10 bg-white/4 p-6">
-            <p className="text-sm text-white/60">총 사진 출품자 수</p>
-            <p className="mt-3 text-4xl font-semibold text-white">
-              {view.summary.totalPhotoSubmitters}
-            </p>
-          </article>
+
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_1px_minmax(0,1fr)] lg:gap-0">
+          <div className="min-w-0 lg:pr-6">
+            <ParticipantRosterPanel
+              title="사진 출품자"
+              people={view.photoSubmitters}
+            />
+          </div>
+          <div
+            aria-hidden="true"
+            className="hidden bg-white/10 lg:block"
+          />
+          <div className="min-w-0 lg:pl-6">
+            <ParticipantRosterPanel
+              title="투표자"
+              people={view.voters}
+            />
+          </div>
         </div>
       </section>
 
@@ -112,6 +149,9 @@ export function ResultsBoard({ view }: { view: ResultsView }) {
                   <span>{award.winnerName}</span>
                 </h3>
                 <p className="text-base text-white/74">{award.scoreLabel}</p>
+                {award.secondaryScoreLabel ? (
+                  <p className="text-sm text-white/56">{award.secondaryScoreLabel}</p>
+                ) : null}
               </div>
             </article>
           ))}
@@ -130,7 +170,7 @@ export function ResultsBoard({ view }: { view: ResultsView }) {
                 <tr className="border-b border-white/10">
                   <th className="w-40 px-4 py-4 text-white/60"></th>
                   {view.quizQuestions.map((question) => {
-                    const photo = photoById.get(question.photoId);
+                    const photo = quizPhotoById.get(question.photoId);
                     return (
                       <th key={question.id} className="min-w-40 px-3 py-4">
                         {photo ? (
@@ -150,7 +190,7 @@ export function ResultsBoard({ view }: { view: ResultsView }) {
               </thead>
               <tbody>
                 <tr className="border-b border-white/10">
-                  <th className="px-4 py-4 font-medium text-white/72">정답</th>
+                  <th className="px-4 py-4 font-medium text-lg text-white/72">정답</th>
                   {view.quizQuestions.map((question) => (
                     <td key={question.id} className="px-3 py-4 text-center text-white/86">
                       {question.answerMm}mm
