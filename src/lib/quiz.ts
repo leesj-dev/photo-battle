@@ -66,10 +66,10 @@ function findNextUnawardedEntry<T extends { personId: string }>(
 }
 
 function hasVoteTieForAward(
-  ranking: PublishedResultsPayload["voteRanking"],
+  voteAwardWinners: PublishedResultsPayload["voteRanking"][number][],
   winner: PublishedResultsPayload["voteRanking"][number],
 ) {
-  return ranking.some(
+  return voteAwardWinners.some(
     (entry) => entry.personId !== winner.personId && entry.votes === winner.votes,
   );
 }
@@ -80,6 +80,10 @@ export function buildAwards(
 ) {
   const awardedPeople = new Set<string>();
   const awards: AwardSlotResult[] = [];
+  const voteAwardWinners: Array<{
+    awardIndex: number;
+    winner: PublishedResultsPayload["voteRanking"][number];
+  }> = [];
 
   for (const slot of AWARD_SLOT_ORDER) {
     if (slot.category === "vote") {
@@ -97,10 +101,11 @@ export function buildAwards(
         winnerName: winner.name,
         winnerStudentId: winner.studentId,
         scoreLabel: `${winner.votes}표`,
-        secondaryScoreLabel: hasVoteTieForAward(payload.voteRanking, winner)
-          ? `총 득표 ${winner.totalVotesReceived}표`
-          : undefined,
         photo: photoMap.get(winner.photoId),
+      });
+      voteAwardWinners.push({
+        awardIndex: awards.length - 1,
+        winner,
       });
       continue;
     }
@@ -123,6 +128,18 @@ export function buildAwards(
         payload.quizQuestions.length,
       )}`,
     });
+  }
+
+  const displayedVoteWinners = voteAwardWinners.map((entry) => entry.winner);
+  for (const { awardIndex, winner } of voteAwardWinners) {
+    if (!hasVoteTieForAward(displayedVoteWinners, winner)) {
+      continue;
+    }
+
+    awards[awardIndex] = {
+      ...awards[awardIndex],
+      secondaryScoreLabel: `총 득표 ${winner.totalVotesReceived}표`,
+    };
   }
 
   return awards;
