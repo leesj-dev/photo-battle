@@ -18,7 +18,7 @@ export async function GET(
     headers: {
       "Content-Type": asset.contentType,
       "Content-Disposition": `inline; filename="${asset.filename}"`,
-      "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
+      "Cache-Control": asset.cacheControl,
     },
   });
 }

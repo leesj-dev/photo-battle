@@ -1,6 +1,6 @@
 /* eslint-disable @next/next/no-img-element */
 
-import { ResultsPhotoCarousel } from "@/components/results-photo-carousel";
+import { PhotoGallery } from "@/components/photo-gallery";
 import { formatAverageQuizError } from "@/lib/quiz";
 import type { QuizRankingResult, ResultsParticipant, ResultsView } from "@/lib/types";
 
@@ -233,7 +233,7 @@ export function ResultsBoard({ view }: { view: ResultsView }) {
         )}
       </section>
 
-      <ResultsPhotoCarousel
+      <PhotoGallery
         photos={view.photos}
         title="4. 전체 사진"
       />

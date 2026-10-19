@@ -10,7 +10,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
-import type { PublishedResultsPayload, ReviewStatus } from "@/lib/types";
+import type { OutingMode, PublishedResultsPayload, ReviewStatus } from "@/lib/types";
 
 export const eventSettings = pgTable("event_settings", {
   id: text("id").primaryKey(),
@@ -26,6 +26,7 @@ export const outings = pgTable(
   {
     id: text("id").primaryKey(),
     slug: text("slug").notNull(),
+    mode: text("mode").$type<OutingMode>().notNull().default("competition"),
     title: text("title").notNull(),
     description: text("description").notNull(),
     submissionStartAt: timestamp("submission_start_at", { withTimezone: true }),

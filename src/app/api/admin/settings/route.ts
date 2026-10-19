@@ -11,12 +11,14 @@ const bodySchema = z.object({
   outing: z.object({
     id: z.string().nullable().optional(),
     slug: z.string().nullable().optional(),
+    mode: z.enum(["competition", "gallery"]).default("competition"),
+    submissionEndAt: z.string().datetime().nullable().optional(),
     title: z.string().min(1),
     description: z.string(),
-    submissionStartAt: z.string().nullable(),
-    reviewStartAt: z.string().nullable(),
-    votingStartAt: z.string().nullable(),
-    resultsStartAt: z.string().nullable(),
+    submissionStartAt: z.string().datetime().nullable(),
+    reviewStartAt: z.string().datetime().nullable(),
+    votingStartAt: z.string().datetime().nullable(),
+    resultsStartAt: z.string().datetime().nullable(),
   }),
 });
 

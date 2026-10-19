@@ -1,11 +1,14 @@
+import { redirect } from "next/navigation";
 import { PhaseAccessNote } from "@/components/phase-access-note";
 import { ResultsBoard } from "@/components/results-board";
-import { getResultsView } from "@/lib/data";
+import { getLandingView, getResultsView } from "@/lib/data";
 import { getPhaseAccessInfo } from "@/lib/phase-access";
 
 export const dynamic = "force-dynamic";
 
 export default async function ResultsPage() {
+  const landing = await getLandingView();
+  if (landing.outing?.mode === "gallery") redirect("/");
   const view = await getResultsView();
   const access = getPhaseAccessInfo(view.outing, "results");
 

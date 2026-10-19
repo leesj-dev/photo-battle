@@ -50,9 +50,11 @@ import type {
   EventPhase,
   LandingView,
   OutingSchedule,
+  OutingMode,
   OutingSummary,
   PublishedResultsPayload,
   PublicPhoto,
+  GalleryPhoto,
   ResultPhoto,
   ResultsParticipant,
   ResultsView,
@@ -534,6 +536,7 @@ const mockPhotos: PublicPhoto[] = [
 ];
 
 const mockOuting: OutingSummary = {
+  mode: "competition",
   id: "mock-outing",
   slug: "sample-outing",
   title: "샘플 출사",
@@ -576,6 +579,9 @@ function deriveLegacyPhaseEnds(schedule: OutingSchedule) {
 }
 
 function outingWindow(row: OutingRow, phase: EventPhase) {
+  if (row.mode === "gallery" && phase === "submission") {
+    return { start: row.submissionStartAt, end: row.submissionEndAt };
+  }
   const phaseIndex = PHASE_WINDOWS.findIndex((entry) => entry.phase === phase);
   const config = PHASE_WINDOWS[phaseIndex]!;
   const nextConfig = PHASE_WINDOWS[phaseIndex + 1];
@@ -586,6 +592,7 @@ function outingWindow(row: OutingRow, phase: EventPhase) {
 }
 
 function resolveOutingPhase(row: OutingRow, now = new Date()): EventPhase {
+  if (row.mode === "gallery") return "submission";
   for (const config of PHASE_WINDOWS) {
     const start = row[config.startKey] as Date | null;
     const { end } = outingWindow(row, config.phase);
@@ -603,6 +610,7 @@ function resolveOutingPhase(row: OutingRow, now = new Date()): EventPhase {
 }
 
 function isPhaseOpen(row: OutingRow, phase: EventPhase, now = new Date()) {
+  if (row.mode === "gallery" && (phase !== "submission" || !row.submissionStartAt)) return false;
   const { start, end } = outingWindow(row, phase);
 
   if (start && now < start) {
@@ -629,6 +637,8 @@ function isOutingLive(row: OutingRow, now = new Date()) {
 function toOutingSummary(row: OutingRow, now = new Date()): OutingSummary {
   return {
     id: row.id,
+    mode: row.mode,
+    submissionEndAt: toIso(row.submissionEndAt),
     slug: row.slug,
     title: row.title,
     description: row.description,
@@ -1419,6 +1429,22 @@ export async function getLandingView(): Promise<LandingView> {
   }
 }
 
+export async function getGalleryPhotos(): Promise<GalleryPhoto[]> {
+  if (!hasRuntimeBackend()) return [];
+  const { activeOuting } = await ensureSettings();
+  if (!activeOuting || activeOuting.mode !== "gallery") return [];
+  const rows = await getDb().select({
+    id: photos.id, publicToken: photos.publicToken, publicPath: photos.publicPath,
+    focalLength35: photos.focalLength35, name: people.name,
+  }).from(photos)
+    .innerJoin(submissionBatches, eq(photos.submissionBatchId, submissionBatches.id))
+    .innerJoin(people, eq(submissionBatches.personId, people.id))
+    .where(and(eq(photos.outingId, activeOuting.id), eq(submissionBatches.status, "active"), eq(photos.reviewStatus, "approved")))
+    .orderBy(desc(photos.createdAt), asc(photos.id));
+  const visibleRows = rows.filter((row) => row.publicPath);
+  return (await buildPublicPhotosFromRows(visibleRows)).map((photo, index) => ({ ...photo, title: `${visibleRows[index].name}의 출사 사진`, photographerName: visibleRows[index].name }));
+}
+
 export async function getVoteView(): Promise<VoteView> {
   if (!hasRuntimeBackend()) {
     return mockVote();
@@ -1501,6 +1527,8 @@ export async function getVoteBallot(input: {
   if (!activeOuting) {
     throw new Error("활성 출사가 없습니다.");
   }
+
+  if (activeOuting.mode === "gallery") throw new Error("갤러리형 출사에서는 투표를 진행하지 않습니다.");
 
   const identity = normalizeIdentity(input.studentId, input.name);
   const [person] = await db
@@ -1733,7 +1761,7 @@ export async function getAdminDashboardView(
         answerMm: question.answerMm,
         answerAov: question.answerAov,
       })),
-      preparedResults: await prepareResultsPayload(activeOuting.id),
+      preparedResults: activeOuting.mode === "gallery" ? null : await prepareResultsPayload(activeOuting.id),
       issues: [],
     };
   } catch (error) {
@@ -1776,6 +1804,10 @@ export async function createSignedUploads(input: {
   const { activeOuting } = await ensureSettings();
   if (!activeOuting) {
     throw new Error("활성 출사가 없습니다.");
+  }
+
+  if (!isPhaseOpen(activeOuting, "submission")) {
+    throw new Error("현재는 사진 제출 기간이 아닙니다.");
   }
 
   const env = getOptionalServerEnv();
@@ -1862,38 +1894,43 @@ export async function finalizeSubmission(input: {
   const batchId = randomUUID();
   const submittedAt = new Date();
 
-  await db.insert(submissionBatches).values({
-    id: batchId,
-    outingId: activeOuting.id,
-    personId: person.id,
-    editTokenHash: hashToken(editToken),
-    status: "active",
-    submittedAt,
-    cancelledAt: null,
-  });
-
-  for (const file of input.uploadedFiles) {
-    const { buffer } = await downloadObject(env.uploadBucket, file.path);
-    const metadata = await extractPhotoMetadata(buffer, file.name);
-
-    await db.insert(photos).values({
-      id: randomUUID(),
-      outingId: activeOuting.id,
-      submissionBatchId: batchId,
-      originalPath: file.path,
-      publicPath: null,
-      mimeType: file.type,
-      originalFilename: file.name,
-      publicToken: createOpaqueToken(),
-      exif: metadata.exif,
-      cameraLabel: metadata.cameraLabel,
-      focalLength: metadata.focalLength,
-      focalLength35: metadata.focalLength35,
-      reviewStatus: "pending",
-      cropFree: false,
-      quizCandidate: false,
-      createdAt: submittedAt,
+  const photoRows: Array<typeof photos.$inferInsert> = [];
+  const publicPaths: string[] = [];
+  const identity = normalizeIdentity(input.studentId, input.name);
+  try {
+    for (const file of input.uploadedFiles) {
+      if (!file.path.startsWith(`${activeOuting.slug}/${identity.key}/`)) {
+        throw new Error("이번 출사에 업로드한 사진만 제출할 수 있습니다.");
+      }
+      const { buffer } = await downloadObject(env.uploadBucket, file.path);
+      const metadata = await extractPhotoMetadata(buffer, file.name);
+      const publicToken = createOpaqueToken();
+      let publicPath: string | null = null;
+      if (activeOuting.mode === "gallery") {
+        const asset = await createPublicImageBuffer(buffer, file.type);
+        publicPath = buildPublicImagePath(publicToken);
+        await uploadObject({ bucket: env.publicBucket, key: publicPath, body: asset.data, contentType: asset.contentType });
+        publicPaths.push(publicPath);
+      }
+      photoRows.push({
+        id: randomUUID(), outingId: activeOuting.id, submissionBatchId: batchId,
+        originalPath: file.path, publicPath, mimeType: file.type, originalFilename: file.name,
+        publicToken, exif: metadata.exif, cameraLabel: metadata.cameraLabel,
+        focalLength: metadata.focalLength, focalLength35: metadata.focalLength35,
+        reviewStatus: activeOuting.mode === "gallery" ? "approved" : "pending",
+        cropFree: false, quizCandidate: false, createdAt: submittedAt,
+      });
+    }
+    await db.transaction(async (tx) => {
+      await tx.insert(submissionBatches).values({
+        id: batchId, outingId: activeOuting.id, personId: person.id,
+        editTokenHash: hashToken(editToken), status: "active", submittedAt, cancelledAt: null,
+      });
+      await tx.insert(photos).values(photoRows);
     });
+  } catch (error) {
+    if (publicPaths.length) await deleteObjects(env.publicBucket, publicPaths).catch(() => undefined);
+    throw error;
   }
 
   return {
@@ -1984,6 +2021,10 @@ export async function cancelSubmission(input: {
   const { activeOuting } = await ensureSettings();
   if (!activeOuting) {
     throw new Error("활성 출사가 없습니다.");
+  }
+
+  if (!isPhaseOpen(activeOuting, "submission")) {
+    throw new Error("현재는 제출을 취소할 수 없습니다.");
   }
 
   const identity = normalizeIdentity(input.studentId, input.name);
@@ -2156,6 +2197,8 @@ export async function updateEventSettings(input: {
     id?: string | null;
     slug?: string | null;
     title: string;
+    mode: OutingMode;
+    submissionEndAt?: string | null;
     description: string;
     submissionStartAt: string | null;
     reviewStartAt: string | null;
@@ -2171,13 +2214,21 @@ export async function updateEventSettings(input: {
   const now = new Date();
   const outingId = input.outing.id || randomUUID();
   const slug = slugify(input.outing.slug || input.outing.title);
-  const phaseEnds = deriveLegacyPhaseEnds(input.outing);
+  const phaseEnds = {
+    ...deriveLegacyPhaseEnds(input.outing),
+    ...(input.outing.mode === "gallery" ? { submissionEndAt: parseMaybeDate(input.outing.submissionEndAt) } : {}),
+  };
+  if (input.outing.mode === "gallery" && input.outing.submissionEndAt &&
+      (!input.outing.submissionStartAt || new Date(input.outing.submissionEndAt) <= new Date(input.outing.submissionStartAt))) {
+    throw new Error("제출 마감은 제출 시작 이후로 설정해 주세요.");
+  }
 
   await db
     .insert(outings)
     .values({
       id: outingId,
       slug,
+      mode: input.outing.mode,
       title: input.outing.title.trim(),
       description: input.outing.description.trim(),
       submissionStartAt: parseMaybeDate(input.outing.submissionStartAt),
@@ -2192,6 +2243,7 @@ export async function updateEventSettings(input: {
       target: outings.id,
       set: {
         slug,
+        mode: input.outing.mode,
         title: input.outing.title.trim(),
         description: input.outing.description.trim(),
         submissionStartAt: parseMaybeDate(input.outing.submissionStartAt),
@@ -2467,6 +2519,8 @@ export async function prepareResults() {
     throw new Error("활성 출사가 없습니다.");
   }
 
+  if (activeOuting.mode === "gallery") throw new Error("갤러리형 출사에서는 결과 발표를 진행하지 않습니다.");
+
   return prepareResultsPayload(activeOuting.id);
 }
 
@@ -2479,6 +2533,8 @@ export async function publishResults() {
   if (!activeOuting) {
     throw new Error("활성 출사가 없습니다.");
   }
+
+  if (activeOuting.mode === "gallery") throw new Error("갤러리형 출사에서는 결과 발표를 진행하지 않습니다.");
 
   const db = getDb();
   const payload = await prepareResultsPayload(activeOuting.id);
@@ -2511,11 +2567,17 @@ export async function getPublicAssetByToken(publicToken: string) {
     return null;
   }
 
+  const [outing] = await db.select().from(outings).where(eq(outings.id, photo.outingId)).limit(1);
+  if (outing?.mode === "gallery") {
+    const [batch] = await db.select().from(submissionBatches).where(eq(submissionBatches.id, photo.submissionBatchId)).limit(1);
+    if (batch?.status !== "active" || photo.reviewStatus !== "approved") return null;
+  }
   const asset = await downloadObject(env.publicBucket, photo.publicPath);
 
   return {
     filename: `photo-${publicToken}.jpg`,
     buffer: asset.buffer,
     contentType: asset.contentType ?? "image/jpeg",
+    cacheControl: outing?.mode === "gallery" ? "no-store" : "public, max-age=3600, stale-while-revalidate=86400",
   };
 }

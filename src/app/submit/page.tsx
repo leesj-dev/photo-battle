@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { PhaseAccessNote } from "@/components/phase-access-note";
 import { SubmissionForm } from "@/components/submission-form";
 import { getLandingView } from "@/lib/data";
@@ -7,6 +8,7 @@ export const dynamic = "force-dynamic";
 
 export default async function SubmitPage() {
   const view = await getLandingView();
+  if (view.outing?.mode === "gallery") redirect("/");
   const access = getPhaseAccessInfo(view.outing, "submission");
 
   return (

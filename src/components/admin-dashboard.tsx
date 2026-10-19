@@ -20,6 +20,7 @@ import type {
   AdminDashboardView,
   AdminPhotoEntry,
   OutingSchedule,
+  OutingMode,
   OutingSummary,
   PublishedResultsPayload,
   ResultsParticipant,
@@ -35,6 +36,7 @@ import {
 } from "@/lib/utils";
 
 type OutingForm = OutingSchedule & {
+  mode: OutingMode;
   id?: string | null;
   slug?: string | null;
   title: string;
@@ -53,6 +55,8 @@ type PhotoSaveState = {
 
 function createEmptyOutingForm(): OutingForm {
   return {
+    mode: "competition",
+    submissionEndAt: "",
     id: null,
     slug: "",
     title: "",
@@ -78,6 +82,8 @@ function outingToForm(outing: OutingSummary | null): OutingForm {
   }
 
   return {
+    mode: outing.mode,
+    submissionEndAt: toUtcDateTimeInputValue(outing.submissionEndAt),
     id: outing.id,
     slug: outing.slug,
     title: outing.title,
@@ -91,6 +97,8 @@ function outingToForm(outing: OutingSummary | null): OutingForm {
 
 function normalizeOutingForm(form: OutingForm) {
   return {
+    mode: form.mode,
+    submissionEndAt: form.submissionEndAt || "",
     id: form.id ?? null,
     slug: form.slug?.trim() ?? "",
     title: form.title.trim(),
@@ -196,6 +204,7 @@ function buildAdminResultsPreviewView(
 }
 
 export function AdminDashboard({ view }: { view: AdminDashboardView }) {
+  const galleryMode = view.activeOuting?.mode === "gallery";
   const initialOutingForm = outingToForm(view.activeOuting ?? view.outings[0] ?? null);
   const initialSavedActiveOutingId =
     view.settings.activeOutingId ?? view.activeOuting?.id ?? "";
@@ -343,6 +352,7 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
               ...outingForm,
               title: outingForm.title.trim(),
               slug: outingForm.slug?.trim() ?? "",
+              submissionEndAt: toIsoDateTime(outingForm.submissionEndAt),
               submissionStartAt: toIsoDateTime(outingForm.submissionStartAt),
               reviewStartAt: toIsoDateTime(outingForm.reviewStartAt),
               votingStartAt: toIsoDateTime(outingForm.votingStartAt),
@@ -535,6 +545,7 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
   }
 
   async function refreshPreparedResults(options?: { silent?: boolean }) {
+    if (galleryMode) return;
     if (previewRefreshInFlightRef.current) {
       previewRefreshQueuedRef.current = true;
       return false;
@@ -632,7 +643,7 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
               <div className="rounded-[22px] border border-white/8 bg-black/30 px-4 py-4 text-sm text-white/68">
                 <p className="font-medium text-white">{view.activeOuting.title}</p>
                 <p className="mt-2">
-                  자동 판정 phase: {view.activeOuting.resolvedPhase}
+                  운영 방식: {view.activeOuting.mode === "gallery" ? "갤러리형" : "경연형"}
                 </p>
               </div>
             ) : null}
@@ -664,6 +675,19 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
               }
               placeholder="slug (비우면 이름으로 자동 생성)"
             />
+            <label className="grid gap-2">
+              <span className="text-sm text-white/62">운영 방식</span>
+              <Select value={outingForm.mode} onValueChange={(mode: OutingMode) => setOutingForm((current) => ({ ...current, mode }))}>
+                <SelectTrigger aria-label="운영 방식"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="competition">경연형</SelectItem>
+                  <SelectItem value="gallery">갤러리형</SelectItem>
+                </SelectContent>
+              </Select>
+              <span className="text-sm text-white/46">
+                {outingForm.mode === "gallery" ? "사진을 제출하면 바로 갤러리에 공개됩니다. 마감 후에도 감상할 수 있습니다." : "사진 제출 → 검수 → 투표·퀴즈 → 결과 발표로 진행합니다."}
+              </span>
+            </label>
             <PhaseDateGrid outingForm={outingForm} setOutingForm={setOutingForm} />
             <div className="flex flex-wrap gap-3">
               <Button
@@ -764,6 +788,7 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
             <div className="grid content-start gap-5 border-t border-white/8 p-5 sm:p-6">
               {activePhoto ? (
                 <PhotoReviewInspector
+                  galleryMode={galleryMode}
                   photo={activePhoto}
                   onReviewStatusChange={(reviewStatus) =>
                     updatePhotoReviewDraft(activePhoto.id, { reviewStatus })
@@ -812,7 +837,7 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
                           {photo.name}
                         </p>
                         <p className="mt-1 text-[11px] text-white/68">
-                          {photo.quizCandidate ? "퀴즈 후보" : ""}
+                          {!galleryMode && photo.quizCandidate ? "퀴즈 후보" : ""}
                           {saveState === "saving" ? " · 저장 중" : ""}
                           {saveState === "queued" ? " · 반영 대기" : ""}
                           {saveState === "error" ? " · 저장 실패" : ""}
@@ -827,7 +852,7 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
         </article>
       </section>
 
-      <section className="rounded-4xl border border-white/10 bg-white/3 p-6">
+      {!galleryMode ? <section className="rounded-4xl border border-white/10 bg-white/3 p-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <h2 className="mt-3 text-3xl font-semibold text-white">
             결과 확인
@@ -955,9 +980,9 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
         {previewError ? (
           <p className="mt-4 text-sm text-amber-200/74">{previewError}</p>
         ) : null}
-      </section>
+      </section> : null}
 
-      {resultsPreviewView ? (
+      {resultsPreviewView && !galleryMode ? (
         <section className="rounded-4xl border border-white/10 bg-white/3 p-6">
           <h2 className="text-3xl font-semibold text-white">
             Publish 화면 미리보기
@@ -992,7 +1017,10 @@ function PhaseDateGrid({
   const fields: Array<{
     key: keyof OutingSchedule;
     label: string;
-  }> = [
+  }> = outingForm.mode === "gallery" ? [
+    { key: "submissionStartAt", label: "제출 시작" },
+    { key: "submissionEndAt", label: "제출 마감 (선택)" },
+  ] : [
       { key: "submissionStartAt", label: "제출 시작" },
       { key: "reviewStartAt", label: "검수 시작" },
       { key: "votingStartAt", label: "투표 시작" },
@@ -1051,11 +1079,13 @@ function AdminResultPhotoCell({ photo }: { photo: ResultPhoto | undefined }) {
 }
 
 function PhotoReviewInspector({
+  galleryMode = false,
   photo,
   onReviewStatusChange,
   onCropFreeChange,
   onQuizCandidateChange,
 }: {
+  galleryMode?: boolean;
   photo: AdminDashboardView["photos"][number];
   onReviewStatusChange: (reviewStatus: ReviewStatus) => void;
   onCropFreeChange: (cropFree: boolean) => void;
@@ -1103,6 +1133,7 @@ function PhotoReviewInspector({
               </SelectContent>
             </Select>
           </div>
+          {!galleryMode ? <>
           <label className="flex w-full items-center gap-3 rounded-[18px] border border-white/8 px-4 py-3 text-sm text-white/74 sm:w-52">
             <Checkbox
               checked={photo.cropFree}
@@ -1123,6 +1154,7 @@ function PhotoReviewInspector({
             />
             퀴즈 후보
           </label>
+          </> : null}
         </div>
       </div>
     </>

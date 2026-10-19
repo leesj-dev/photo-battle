@@ -1,4 +1,4 @@
-import type { EventPhase, OutingSchedule } from "@/lib/types";
+import type { EventPhase, OutingSchedule, OutingMode } from "@/lib/types";
 import { formatDateTime } from "@/lib/utils";
 
 const PHASE_WINDOW_KEYS: Record<
@@ -38,7 +38,7 @@ export interface PhaseAccessInfo {
 }
 
 export function getPhaseAccessInfo(
-  outing: OutingSchedule | null,
+  outing: (OutingSchedule & { mode?: OutingMode }) | null,
   phase: EventPhase,
   now = new Date(),
 ): PhaseAccessInfo {
@@ -53,9 +53,15 @@ export function getPhaseAccessInfo(
     };
   }
 
+  if (outing.mode === "gallery" && phase !== "submission") {
+    return { state: "unscheduled", label: config.label, title: "갤러리형 출사입니다", description: "사진 제출과 갤러리만 운영합니다." };
+  }
+
   const startAt = outing[config.startKey];
   const nextPhase = PHASE_ORDER[PHASE_ORDER.indexOf(phase) + 1];
-  const endAt = nextPhase ? outing[PHASE_WINDOW_KEYS[nextPhase].startKey] : null;
+  const endAt = outing.mode === "gallery"
+    ? outing.submissionEndAt
+    : nextPhase ? outing[PHASE_WINDOW_KEYS[nextPhase].startKey] : null;
 
   if (!startAt) {
     return {

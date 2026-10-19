@@ -1,11 +1,14 @@
+import { redirect } from "next/navigation";
 import { PhaseAccessNote } from "@/components/phase-access-note";
 import { VoteExperience } from "@/components/vote-experience";
-import { getVoteView } from "@/lib/data";
+import { getLandingView, getVoteView } from "@/lib/data";
 import { getPhaseAccessInfo } from "@/lib/phase-access";
 
 export const dynamic = "force-dynamic";
 
 export default async function VotePage() {
+  const landing = await getLandingView();
+  if (landing.outing?.mode === "gallery") redirect("/");
   const view = await getVoteView();
   const access = getPhaseAccessInfo(view.outing, "voting");
 

@@ -1,3 +1,5 @@
+export type OutingMode = "competition" | "gallery";
+
 export type EventPhase = "submission" | "review" | "voting" | "results";
 
 export type ReviewStatus = "pending" | "approved" | "rejected";
@@ -17,8 +19,11 @@ export interface PublicPhoto {
   focalLabel: string;
 }
 
-export interface ResultPhoto extends PublicPhoto {
+export interface GalleryPhoto extends PublicPhoto {
   photographerName: string;
+}
+
+export interface ResultPhoto extends GalleryPhoto {
   photographerStudentId: string;
 }
 
@@ -32,6 +37,7 @@ export interface QuizQuestionView {
 }
 
 export interface OutingSchedule {
+  submissionEndAt?: string | null;
   submissionStartAt: string | null;
   reviewStartAt: string | null;
   votingStartAt: string | null;
@@ -39,6 +45,7 @@ export interface OutingSchedule {
 }
 
 export interface OutingSummary extends OutingSchedule {
+  mode: OutingMode;
   id: string;
   slug: string;
   title: string;

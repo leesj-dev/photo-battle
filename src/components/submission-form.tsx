@@ -1,5 +1,7 @@
 "use client";
 
+import { useRouter } from "next/navigation";
+
 import { useId, useMemo, useRef, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -12,6 +14,7 @@ import type { SubmissionLookup } from "@/lib/types";
 import { formatDateTimeForDisplay } from "@/lib/utils";
 
 interface SubmissionFormProps {
+  galleryMode?: boolean;
   backendReady: boolean;
   currentPhase: string;
   isOpen: boolean;
@@ -25,11 +28,13 @@ interface UploadDescriptor {
 }
 
 export function SubmissionForm({
+  galleryMode = false,
   backendReady,
   currentPhase,
   isOpen,
   accessDescription,
 }: SubmissionFormProps) {
+  const router = useRouter();
   const fileInputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [studentId, setStudentId] = useState("");
@@ -168,6 +173,7 @@ export function SubmissionForm({
         clearSelectedFiles();
         setMessage("제출이 완료되었습니다. 마감 전에는 같은 브라우저에서 취소 후 재제출할 수 있습니다.");
         await lookupSubmission();
+        router.refresh();
       } catch (error) {
         setMessage(error instanceof Error ? error.message : "제출 중 오류가 발생했습니다.");
       }
@@ -193,6 +199,7 @@ export function SubmissionForm({
         }
 
         setExisting(null);
+        router.refresh();
         setMessage("기존 제출을 취소했습니다. 새 파일을 선택해 다시 제출할 수 있습니다.");
       } catch (error) {
         setMessage(error instanceof Error ? error.message : "제출 취소에 실패했습니다.");
@@ -213,7 +220,7 @@ export function SubmissionForm({
               {existing.photos?.map((photo) => (
                 <li key={photo.id} className="flex items-center justify-between gap-3">
                   <span>{photo.filename}</span>
-                  <span className="text-white/46">{photo.reviewStatus}</span>
+                  {!galleryMode ? <span className="text-white/46">{photo.reviewStatus}</span> : null}
                 </li>
               ))}
             </ul>
@@ -222,7 +229,7 @@ export function SubmissionForm({
               variant="secondary"
               className="mt-5"
               onClick={cancelSubmission}
-              disabled={isPending || !hasValidIdentity}
+              disabled={isPending || !hasValidIdentity || !isOpen}
             >
               기존 제출 취소
             </Button>
@@ -306,7 +313,7 @@ export function SubmissionForm({
           </div>
           {!backendReady ? (
             <p className="text-sm text-amber-200/74">
-              `.env`와 Supabase/DB 구성이 끝나야 실제 업로드가 동작합니다.
+              사진 제출을 준비 중입니다. 잠시 후 다시 방문해 주세요.
             </p>
           ) : null}
           {!isOpen ? (

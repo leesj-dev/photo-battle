@@ -5,12 +5,12 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import type { ResultPhoto } from "@/lib/types";
+import type { GalleryPhoto } from "@/lib/types";
 
-const RESULTS_IMAGE_BACKGROUND =
+const GALLERY_IMAGE_BACKGROUND =
   "bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.08),transparent_40%),linear-gradient(135deg,#080808,#1a1a1a)]";
 
-function shouldHandleResultsNavigationKey(target: EventTarget | null) {
+function shouldHandleGalleryNavigationKey(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) {
     return true;
   }
@@ -30,14 +30,16 @@ function shouldHandleResultsNavigationKey(target: EventTarget | null) {
   );
 }
 
-export function ResultsPhotoCarousel({
+export function PhotoGallery({
   photos,
   title = "전체 사진",
   description,
+  emptyMessage,
 }: {
-  photos: ResultPhoto[];
+  photos: GalleryPhoto[];
   title?: string;
   description?: string;
+  emptyMessage?: string;
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -79,7 +81,7 @@ export function ResultsPhotoCarousel({
         return;
       }
 
-      if (!shouldHandleResultsNavigationKey(event.target) || photos.length <= 1) {
+      if (!shouldHandleGalleryNavigationKey(event.target) || photos.length <= 1) {
         return;
       }
 
@@ -105,7 +107,12 @@ export function ResultsPhotoCarousel({
   }, [photos.length]);
 
   if (photos.length === 0) {
-    return null;
+    return emptyMessage ? (
+      <section className="border border-white/10 bg-white/3 p-5 sm:p-8">
+        <h2 className="text-3xl font-semibold text-white">{title}</h2>
+        <p className="py-16 text-center text-sm text-white/50">{emptyMessage}</p>
+      </section>
+    ) : null;
   }
 
   return (
@@ -126,7 +133,7 @@ export function ResultsPhotoCarousel({
           {activePhoto ? (
             <>
               <div
-                className={`flex h-120 items-center justify-center sm:h-160 ${RESULTS_IMAGE_BACKGROUND}`}
+                className={`flex h-120 items-center justify-center sm:h-160 ${GALLERY_IMAGE_BACKGROUND}`}
               >
                 <img
                   src={activePhoto.imageSrc}
