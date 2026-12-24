@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { imageVariantSrc, imageVariantSrcSet } from "@/lib/image-variants";
 import type { GalleryPhoto } from "@/lib/types";
 
 const GALLERY_IMAGE_BACKGROUND =
@@ -136,7 +137,10 @@ export function PhotoGallery({
                 className={`flex h-120 items-center justify-center sm:h-160 ${GALLERY_IMAGE_BACKGROUND}`}
               >
                 <img
-                  src={activePhoto.imageSrc}
+                  src={imageVariantSrc(activePhoto.imageSrc, 1280)}
+                  srcSet={imageVariantSrcSet(activePhoto.imageSrc)}
+                  sizes="(min-width: 640px) min(100vw, 960px), 100vw"
+                  decoding="async"
                   alt={activePhoto.title}
                   className="h-full w-auto max-w-full object-contain"
                 />
@@ -194,7 +198,9 @@ export function PhotoGallery({
                     }`}
                 >
                   <img
-                    src={photo.imageSrc}
+                    src={imageVariantSrc(photo.imageSrc, 640)}
+                    loading="lazy"
+                    decoding="async"
                     alt={photo.title}
                     className="h-28 w-40 object-cover sm:h-32 sm:w-48"
                   />

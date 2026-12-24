@@ -6,6 +6,7 @@ import {
   HeadObjectCommand,
   PutObjectCommand,
   S3Client,
+  S3ServiceException,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -159,6 +160,22 @@ export async function getObjectSize(bucket: string, key: string) {
   );
 
   return typeof response.ContentLength === "number" ? response.ContentLength : null;
+}
+
+export function isObjectNotFound(error: unknown) {
+  return error instanceof S3ServiceException && error.$metadata.httpStatusCode === 404;
+}
+
+export async function objectExists(bucket: string, key: string) {
+  try {
+    await getObjectSize(bucket, key);
+    return true;
+  } catch (error) {
+    if (isObjectNotFound(error)) {
+      return false;
+    }
+    throw error;
+  }
 }
 
 export async function deleteObjects(bucket: string, keys: string[]) {

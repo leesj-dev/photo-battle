@@ -196,8 +196,8 @@ export interface AdminPhotoEntry {
   resolutionLabel: string;
   fileSizeLabel: string;
   capturedAt: string | null;
-  originalPreviewUrl: string;
-  publicPreviewUrl: string | null;
+  previewSrc: string;
+  originalUrl: string;
 }
 
 export interface AdminDashboardView {

@@ -2,6 +2,7 @@
 
 import { PhotoGallery } from "@/components/photo-gallery";
 import { formatAverageQuizError } from "@/lib/quiz";
+import { imageVariantSrc, imageVariantSrcSet } from "@/lib/image-variants";
 import type { QuizRankingResult, ResultsParticipant, ResultsView } from "@/lib/types";
 
 const RESULTS_IMAGE_BACKGROUND =
@@ -135,7 +136,10 @@ export function ResultsBoard({ view }: { view: ResultsView }) {
                   className={`flex h-80 items-center justify-center sm:h-96 ${RESULTS_IMAGE_BACKGROUND}`}
                 >
                   <img
-                    src={award.photo.imageSrc}
+                    src={imageVariantSrc(award.photo.imageSrc, 1280)}
+                    srcSet={imageVariantSrcSet(award.photo.imageSrc)}
+                    sizes="min(100vw, 576px)"
+                    decoding="async"
                     alt={award.photo.title}
                     className="h-full w-auto max-w-full object-contain"
                   />
@@ -175,7 +179,9 @@ export function ResultsBoard({ view }: { view: ResultsView }) {
                       <th key={question.id} className="min-w-40 px-3 py-4">
                         {photo ? (
                           <img
-                            src={photo.imageSrc}
+                            src={imageVariantSrc(photo.imageSrc, 640)}
+                            loading="lazy"
+                            decoding="async"
                             alt={photo.title}
                             className="mx-auto block h-auto max-h-60 w-auto max-w-60 object-contain"
                           />
