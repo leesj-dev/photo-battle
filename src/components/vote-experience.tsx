@@ -13,6 +13,7 @@ import {
   normalizeIdentityFields,
   normalizeStudentIdInput,
 } from "@/lib/identity-validation";
+import { imageVariantSrc, imageVariantSrcSet } from "@/lib/image-variants";
 import type { PublicPhoto, VoteView } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -564,7 +565,10 @@ export function VoteExperience({ view }: { view: VoteView }) {
                 <>
                   <div className="flex h-120 items-center justify-center bg-[#767676] px-2 py-2 sm:h-160 sm:px-3 sm:py-3">
                     <img
-                      src={activePhoto.imageSrc}
+                      src={imageVariantSrc(activePhoto.imageSrc, 1280)}
+                      srcSet={imageVariantSrcSet(activePhoto.imageSrc)}
+                      sizes="(min-width: 640px) min(100vw, 960px), 100vw"
+                      decoding="async"
                       alt={activePhoto.title}
                       className="h-full w-auto max-w-full object-contain"
                     />
@@ -649,7 +653,9 @@ export function VoteExperience({ view }: { view: VoteView }) {
                         }`}
                     >
                       <img
-                        src={photo.imageSrc}
+                        src={imageVariantSrc(photo.imageSrc, 640)}
+                        loading="lazy"
+                        decoding="async"
                         alt={photo.title}
                         className="h-28 w-40 object-cover sm:h-32 sm:w-48"
                       />
@@ -713,7 +719,10 @@ export function VoteExperience({ view }: { view: VoteView }) {
                 {activeQuizPhoto ? (
                   <div className="flex h-120 items-center justify-center bg-[#767676] px-2 py-2 sm:h-160 sm:px-3 sm:py-3">
                     <img
-                      src={activeQuizPhoto.imageSrc}
+                      src={imageVariantSrc(activeQuizPhoto.imageSrc, 1280)}
+                      srcSet={imageVariantSrcSet(activeQuizPhoto.imageSrc)}
+                      sizes="(min-width: 640px) min(100vw, 960px), 100vw"
+                      decoding="async"
                       alt={`퀴즈 ${activeQuestion.order}`}
                       className="h-full w-auto max-w-full object-contain"
                     />
@@ -841,7 +850,9 @@ export function VoteExperience({ view }: { view: VoteView }) {
                     >
                       {photo ? (
                         <img
-                          src={photo.imageSrc}
+                          src={imageVariantSrc(photo.imageSrc, 640)}
+                          loading="lazy"
+                          decoding="async"
                           alt={`퀴즈 ${question.order}`}
                           className="h-28 w-40 object-cover sm:h-32 sm:w-48"
                         />

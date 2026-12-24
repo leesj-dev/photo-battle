@@ -48,7 +48,8 @@ test("공용 갤러리는 큰 사진, 촬영자 이름, 썸네일과 이동 버�
   const photo: GalleryPhoto = { id: "1", publicToken: "token", imageSrc: "/api/media/token", title: "홍길동의 출사 사진", photographerName: "홍길동", statement: "", accent: "", focalLabel: "" };
   const html = renderToStaticMarkup(<PhotoGallery photos={[photo]} />);
   assert.match(html, /홍길동/);
-  assert.match(html, /src="\/api\/media\/token"/);
+  assert.match(html, /srcSet="[^"]*\/api\/media\/token\?size=2560 2560w"/);
+  assert.match(html, /src="\/api\/media\/token\?size=640" loading="lazy"/);
   assert.match(html, /object-contain/);
   assert.equal((html.match(/<img/g) ?? []).length, 2);
   assert.match(html, /사진 1 \/ 1/);

@@ -27,8 +27,15 @@ import {
 } from "@/lib/db/schema";
 import { getOptionalServerEnv, hasRuntimeBackend, missingBackendKeys } from "@/lib/env.server";
 import { extractPhotoMetadata } from "@/lib/exif";
-import { createPublicImageBuffer } from "@/lib/image";
+import { DEFAULT_IMAGE_VARIANT_SIZE, type ImageVariantSize } from "@/lib/image-variants";
 import { createOpaqueToken, hashToken, normalizeIdentity } from "@/lib/identity";
+import {
+  deletePhotoVariants,
+  ensurePhotoVariants,
+  loadPhotoVariant,
+  photoVariantKey,
+  savePhotoVariants,
+} from "@/lib/photo-variants";
 import {
   aovErrorForGuess,
   buildAwards,
@@ -43,7 +50,6 @@ import {
   deleteObjects,
   downloadObject,
   getObjectSize,
-  uploadObject,
 } from "@/lib/r2";
 import type {
   AdminDashboardView,
@@ -64,10 +70,6 @@ import type {
 import { formatDateTime } from "@/lib/utils";
 
 type OutingRow = typeof outings.$inferSelect;
-type PublicCopyPhotoRow = Pick<
-  typeof photos.$inferSelect,
-  "id" | "originalPath" | "mimeType" | "publicPath" | "publicToken"
->;
 
 const EXIF_CAPTURED_AT_KEYS = [
   "DateTimeOriginal",
@@ -98,8 +100,9 @@ function coerceExifString(value: unknown) {
   return value.trim();
 }
 
-function buildPublicImagePath(publicToken: string) {
-  return `public/${publicToken}.jpg`;
+// publicPath가 있으면 공개된 사진이다. 예전 사진에는 공개 버킷의 JPEG 경로가 들어 있다.
+function buildPublicPath(publicToken: string) {
+  return photoVariantKey(publicToken, DEFAULT_IMAGE_VARIANT_SIZE);
 }
 
 function toResultsParticipant(person: {
@@ -861,8 +864,8 @@ function mockAdmin(issues = defaultIssues()): AdminDashboardView {
       resolutionLabel: "6000x4000 (24.0MP)",
       fileSizeLabel: "8.40MB",
       capturedAt: now,
-      originalPreviewUrl: photo.imageSrc,
-      publicPreviewUrl: photo.imageSrc,
+      previewSrc: photo.imageSrc,
+      originalUrl: photo.imageSrc,
     })),
     quizQuestions: mockVote().quizQuestions,
     preparedResults: null,
@@ -1099,7 +1102,7 @@ function sortResultRowsForDisplay<
   });
 }
 
-async function createOrUpdatePublicCopy(photoId: string) {
+async function publishPhoto(photoId: string) {
   const db = getDb();
   const [row] = await db.select().from(photos).where(eq(photos.id, photoId)).limit(1);
 
@@ -1107,25 +1110,11 @@ async function createOrUpdatePublicCopy(photoId: string) {
     throw new Error("Photo not found.");
   }
 
-  return createOrUpdatePublicCopyFromRow(row);
-}
-
-async function createOrUpdatePublicCopyFromRow(row: PublicCopyPhotoRow) {
-  const db = getDb();
-  const env = getOptionalServerEnv();
-  const { buffer } = await downloadObject(env.uploadBucket, row.originalPath);
-  const publicAsset = await createPublicImageBuffer(buffer, row.mimeType);
-  const publicPath = buildPublicImagePath(row.publicToken);
-
-  await uploadObject({
-    bucket: env.publicBucket,
-    key: publicPath,
-    body: publicAsset.data,
-    contentType: publicAsset.contentType,
-  });
-
-  await db.update(photos).set({ publicPath }).where(eq(photos.id, row.id));
-  return publicPath;
+  await ensurePhotoVariants(row);
+  // 예전 JPEG 공개본의 경로는 출사를 삭제할 때 필요하므로 덮어쓰지 않는다.
+  if (!row.publicPath) {
+    await db.update(photos).set({ publicPath: buildPublicPath(row.publicToken) }).where(eq(photos.id, row.id));
+  }
 }
 
 async function prepareResultsPayload(outingId: string) {
@@ -1702,7 +1691,7 @@ export async function getAdminDashboardView(
 
     const adminPhotos = await Promise.all(
       rows.map(async (row) => {
-        const [originalPreviewUrl, originalSizeBytes, metadata] = await Promise.all([
+        const [originalUrl, originalSizeBytes, metadata] = await Promise.all([
           createStorageSignedUrl(row.photo.originalPath, env.uploadBucket),
           getObjectSize(env.uploadBucket, row.photo.originalPath).catch(() => null),
           resolveAdminPhotoMetadata({
@@ -1735,10 +1724,8 @@ export async function getAdminDashboardView(
           resolutionLabel: metadata.resolutionLabel,
           fileSizeLabel: formatFileSizeLabel(originalSizeBytes),
           capturedAt: metadata.capturedAt,
-          originalPreviewUrl,
-          publicPreviewUrl: row.photo.publicPath
-            ? `/api/media/${row.photo.publicToken}`
-            : null,
+          previewSrc: `/api/admin/media/${row.photo.id}`,
+          originalUrl,
         };
       }),
     );
@@ -1895,7 +1882,7 @@ export async function finalizeSubmission(input: {
   const submittedAt = new Date();
 
   const photoRows: Array<typeof photos.$inferInsert> = [];
-  const publicPaths: string[] = [];
+  const savedTokens: string[] = [];
   const identity = normalizeIdentity(input.studentId, input.name);
   try {
     for (const file of input.uploadedFiles) {
@@ -1906,11 +1893,15 @@ export async function finalizeSubmission(input: {
       const metadata = await extractPhotoMetadata(buffer, file.name);
       const publicToken = createOpaqueToken();
       let publicPath: string | null = null;
+      savedTokens.push(publicToken);
       if (activeOuting.mode === "gallery") {
-        const asset = await createPublicImageBuffer(buffer, file.type);
-        publicPath = buildPublicImagePath(publicToken);
-        await uploadObject({ bucket: env.publicBucket, key: publicPath, body: asset.data, contentType: asset.contentType });
-        publicPaths.push(publicPath);
+        await savePhotoVariants(publicToken, buffer, file.type);
+        publicPath = buildPublicPath(publicToken);
+      } else {
+        // 경연형에서는 검수용이므로 축소본을 만들지 못해도 제출은 받는다. 승인할 때 다시 만든다.
+        await savePhotoVariants(publicToken, buffer, file.type).catch((error) => {
+          console.error("검수용 축소본을 만들지 못했습니다.", error);
+        });
       }
       photoRows.push({
         id: randomUUID(), outingId: activeOuting.id, submissionBatchId: batchId,
@@ -1929,7 +1920,7 @@ export async function finalizeSubmission(input: {
       await tx.insert(photos).values(photoRows);
     });
   } catch (error) {
-    if (publicPaths.length) await deleteObjects(env.publicBucket, publicPaths).catch(() => undefined);
+    await deletePhotoVariants(savedTokens).catch(() => undefined);
     throw error;
   }
 
@@ -2285,6 +2276,7 @@ export async function deleteOuting(outingId: string) {
       id: photos.id,
       originalPath: photos.originalPath,
       publicPath: photos.publicPath,
+      publicToken: photos.publicToken,
     })
     .from(photos)
     .where(eq(photos.outingId, outingId));
@@ -2314,6 +2306,7 @@ export async function deleteOuting(outingId: string) {
 
   await removeStorageObjects(env.uploadBucket, originalPaths);
   await removeStorageObjects(env.publicBucket, publicPaths);
+  await deletePhotoVariants(photoRows.map((row) => row.publicToken));
 
   const remainingOutings = await db
     .select()
@@ -2398,7 +2391,7 @@ export async function updatePhotoReview(input: {
     .where(eq(photos.id, input.photoId));
 
   if (input.reviewStatus === "approved" || nextQuizCandidate) {
-    await createOrUpdatePublicCopy(input.photoId);
+    await publishPhoto(input.photoId);
   }
 
   await syncQuizQuestionsForOuting(photoRow.outingId);
@@ -2550,7 +2543,24 @@ export async function publishResults() {
   return payload;
 }
 
-export async function getPublicAssetByToken(publicToken: string) {
+export async function getAdminPreview(photoId: string, size: ImageVariantSize) {
+  if (!hasRuntimeBackend()) {
+    return null;
+  }
+
+  const [photo] = await getDb().select().from(photos).where(eq(photos.id, photoId)).limit(1);
+  if (!photo) {
+    return null;
+  }
+
+  return (
+    (await loadPhotoVariant(photo.publicToken, size)) ?? {
+      originalUrl: await createStorageSignedUrl(photo.originalPath, getOptionalServerEnv().uploadBucket),
+    }
+  );
+}
+
+export async function getPublicAssetByToken(publicToken: string, size: ImageVariantSize) {
   if (!hasRuntimeBackend()) {
     return null;
   }
@@ -2572,12 +2582,14 @@ export async function getPublicAssetByToken(publicToken: string) {
     const [batch] = await db.select().from(submissionBatches).where(eq(submissionBatches.id, photo.submissionBatchId)).limit(1);
     if (batch?.status !== "active" || photo.reviewStatus !== "approved") return null;
   }
-  const asset = await downloadObject(env.publicBucket, photo.publicPath);
+  // 축소본을 만들기 전의 사진은 예전 JPEG 공개본을 보낸다.
+  const variant = await loadPhotoVariant(publicToken, size);
+  const asset = variant ?? (await downloadObject(env.publicBucket, photo.publicPath));
 
   return {
-    filename: `photo-${publicToken}.jpg`,
+    filename: `photo-${publicToken}.${variant ? "avif" : "jpg"}`,
     buffer: asset.buffer,
-    contentType: asset.contentType ?? "image/jpeg",
-    cacheControl: outing?.mode === "gallery" ? "no-store" : "public, max-age=3600, stale-while-revalidate=86400",
+    contentType: asset.contentType ?? (variant ? "image/avif" : "image/jpeg"),
+    cacheControl: outing?.mode === "gallery" ? "private, max-age=300" : "public, max-age=3600, stale-while-revalidate=86400",
   };
 }

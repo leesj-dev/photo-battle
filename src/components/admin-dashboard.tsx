@@ -16,6 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { imageVariantSrc, imageVariantSrcSet } from "@/lib/image-variants";
 import type {
   AdminDashboardView,
   AdminPhotoEntry,
@@ -738,9 +739,12 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
                 <>
                   <div className="flex h-120 items-center justify-center bg-[#767676] px-2 py-2 sm:h-160 sm:px-3 sm:py-3">
                     <img
-                      src={activePhoto.originalPreviewUrl}
+                      src={imageVariantSrc(activePhoto.previewSrc, 1280)}
+                      srcSet={imageVariantSrcSet(activePhoto.previewSrc)}
+                      sizes="(min-width: 640px) min(100vw, 960px), 100vw"
+                      decoding="async"
                       alt={activePhoto.originalFilename}
-                      className="max-h-full max-w-full object-contain"
+                      className="h-full w-auto max-w-full object-contain"
                     />
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/8 px-4 py-4 text-sm text-white/62 sm:px-6">
@@ -828,7 +832,9 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
                         }`}
                     >
                       <img
-                        src={photo.originalPreviewUrl}
+                        src={imageVariantSrc(photo.previewSrc, 640)}
+                        loading="lazy"
+                        decoding="async"
                         alt={photo.originalFilename}
                         className="h-28 w-40 object-cover sm:h-32 sm:w-48"
                       />
@@ -1067,7 +1073,9 @@ function AdminResultPhotoCell({ photo }: { photo: ResultPhoto | undefined }) {
     <div>
       {photo ? (
         <img
-          src={photo.imageSrc}
+          src={imageVariantSrc(photo.imageSrc, 640)}
+          loading="lazy"
+          decoding="async"
           alt={photo.title}
           className="block max-h-28 max-w-36 object-contain"
         />
@@ -1104,9 +1112,17 @@ function PhotoReviewInspector({
             </p>
             <h3 className="text-2xl font-semibold text-white">{photo.name}</h3>
           </div>
-          <p className="text-sm text-white/56">
-            {formatAdminCapturedAt(photo.capturedAt)}
-          </p>
+          <div className="flex items-center gap-3 text-sm text-white/56">
+            <span>{formatAdminCapturedAt(photo.capturedAt)}</span>
+            <a
+              href={photo.originalUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="text-white/80 underline underline-offset-4 hover:text-white"
+            >
+              원본 보기
+            </a>
+          </div>
         </div>
         <div className="mt-4 grid gap-2 grid-cols-2 lg:grid-cols-4">
           <InlineSpec label="카메라" value={specs.camera} />

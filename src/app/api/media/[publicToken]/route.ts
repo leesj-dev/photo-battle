@@ -1,13 +1,17 @@
 export const runtime = "nodejs";
 
 import { getPublicAssetByToken } from "@/lib/data";
+import { parseImageVariantSize } from "@/lib/image-variants";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ publicToken: string }> },
 ) {
   const { publicToken } = await context.params;
-  const asset = await getPublicAssetByToken(publicToken);
+  const asset = await getPublicAssetByToken(
+    publicToken,
+    parseImageVariantSize(new URL(request.url).searchParams.get("size")),
+  );
 
   if (!asset) {
     return new Response("Not found", { status: 404 });

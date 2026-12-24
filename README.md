@@ -76,8 +76,11 @@ npm run dev
 - `R2_ENDPOINT`를 지정할 경우 `https://...` 전체 origin만 넣어야 하며 path를 포함하면 안 됩니다.
 - 업로드 버킷은 앱 origin에 대해 `PUT` 요청을 허용하도록 R2 CORS 설정이 필요합니다.
 - 공개본은 `/api/media/[publicToken]`로만 노출됩니다.
-- JPEG 제출본은 메타데이터 세그먼트 제거 방식으로 익명화합니다.
-- HEIC 제출본은 공개 단계에서 고화질 JPEG로 변환합니다.
+- 제출할 때 긴 변 640, 1280, 2560px의 AVIF 축소본을 만들어 업로드 버킷의 `previews/`에 둡니다. 메타데이터는 옮기지 않습니다. 원본은 그대로 보관합니다.
+- HEIC는 `libheif-js`(LGPL-3.0, WASM)로 디코딩합니다. 1억 화소를 넘는 HEIC는 받지 않습니다.
+- 관리자 화면도 축소본을 보여 주며, 원본은 `원본 보기`로 엽니다.
+- 갤러리형 사진은 브라우저에 5분 동안 캐시됩니다. 취소하거나 반려한 사진이 이미 본 사람에게 그 시간만큼 남을 수 있습니다.
+- 축소본이 없는 예전 사진은 기존 JPEG 공개본(관리자 화면에서는 원본)을 보여 줍니다. `npm run images:backfill`을 한 번 실행하면 `.env.local`에 적힌 DB와 R2의 사진에 축소본을 만듭니다.
 - 퀴즈 입력은 `mm` 또는 `24mm = 1.00x` 기준 배율로 할 수 있습니다.
 - 배율 입력은 `0.1x` 단위 steppers로 받고, mm 입력 시 배율은 `0.01x` 반올림으로 동기화됩니다.
 - 관리자 페이지에서 활성 출사를 선택하고 각 출사의 `submission/review/voting/results` 기간을 지정하면, 공개 페이지 phase가 현재 시각 기준으로 자동 반영됩니다.
@@ -90,6 +93,7 @@ npm run lint
 npm run build
 npm run db:generate
 npm run db:push
+npm run images:backfill
 ```
 
 ## Current Admin APIs
