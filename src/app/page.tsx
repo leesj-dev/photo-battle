@@ -26,25 +26,29 @@ async function renderActiveOuting() {
   if (view.outing?.mode === "gallery") {
     const access = getPhaseAccessInfo(view.outing, "submission");
     const photos = await getGalleryPhotos();
+    // 마감 후에는 지난 출사와 같이 갤러리만 보여준다.
+    const submissionEnded = access.state === "ended";
     return (
       <div className="mx-auto flex w-full max-w-7xl flex-col gap-10 px-4 py-10 sm:px-8 sm:py-14">
         <header className="space-y-4">
           <h1 className="section-title">{view.outing.title}</h1>
-          <p className="body-copy">함께 담은 순간을 나눠 주세요.</p>
+          {submissionEnded ? null : <p className="body-copy">함께 담은 순간을 나눠 주세요.</p>}
         </header>
-        <section aria-labelledby="submission-title" className="space-y-5">
-          <div className="space-y-2">
-            <h2 id="submission-title" className="text-2xl font-semibold text-white">사진 제출</h2>
-            <p className="text-sm text-white/60">학번과 이름을 입력하고 사진을 최대 5장 제출해 주세요. 제출한 사진과 이름이 갤러리에 공개됩니다.</p>
-          </div>
-          {access.state !== "open" ? <PhaseAccessNote info={access} /> : null}
-          <SubmissionForm backendReady={view.configured} currentPhase={view.currentPhase}
-            isOpen={access.state === "open"} accessDescription={access.description} galleryMode />
-        </section>
+        {submissionEnded ? null : (
+          <section aria-labelledby="submission-title" className="space-y-5">
+            <div className="space-y-2">
+              <h2 id="submission-title" className="text-2xl font-semibold text-white">사진 제출</h2>
+              <p className="text-sm text-white/60">학번과 이름을 입력하고 사진을 최대 5장 제출해 주세요. 제출한 사진과 이름이 갤러리에 공개됩니다.</p>
+            </div>
+            {access.state !== "open" ? <PhaseAccessNote info={access} /> : null}
+            <SubmissionForm backendReady={view.configured} currentPhase={view.currentPhase}
+              isOpen={access.state === "open"} accessDescription={access.description} galleryMode />
+          </section>
+        )}
         <PhotoGallery
           photos={photos}
           title="갤러리"
-          emptyMessage="아직 제출된 사진이 없습니다. 첫 사진을 올려 주세요."
+          emptyMessage={submissionEnded ? "제출된 사진이 없습니다." : "아직 제출된 사진이 없습니다. 첫 사진을 올려 주세요."}
         />
       </div>
     );
