@@ -75,6 +75,7 @@ npm run dev
 - 업로드는 브라우저가 Cloudflare R2 presigned URL로 직접 수행합니다.
 - `R2_ENDPOINT`를 지정할 경우 `https://...` 전체 origin만 넣어야 하며 path를 포함하면 안 됩니다.
 - 업로드 버킷은 앱 origin에 대해 `PUT` 요청을 허용하도록 R2 CORS 설정이 필요합니다.
+- 서버는 DB와 같은 서울(`icn1`)에서 실행합니다. DB 지역을 옮기면 `vercel.json`의 `regions`도 함께 바꿉니다.
 - 공개본은 `/api/media/[publicToken]`로만 노출됩니다.
 - 제출할 때 긴 변 640, 1280, 2560px의 AVIF 축소본을 만들어 업로드 버킷의 `previews/`에 둡니다. 메타데이터는 옮기지 않습니다. 원본은 그대로 보관합니다.
 - HEIC는 `libheif-js`(LGPL-3.0, WASM)로 디코딩합니다. 1억 화소를 넘는 HEIC는 받지 않습니다.

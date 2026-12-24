@@ -2567,9 +2567,17 @@ export async function getPublicAssetByToken(publicToken: string, size: ImageVari
 
   const db = getDb();
   const env = getOptionalServerEnv();
+  // 사진마다 호출되므로 공개 여부에 필요한 값을 한 번에 조회한다.
   const [photo] = await db
-    .select()
+    .select({
+      publicPath: photos.publicPath,
+      reviewStatus: photos.reviewStatus,
+      outingMode: outings.mode,
+      batchStatus: submissionBatches.status,
+    })
     .from(photos)
+    .leftJoin(outings, eq(photos.outingId, outings.id))
+    .leftJoin(submissionBatches, eq(photos.submissionBatchId, submissionBatches.id))
     .where(eq(photos.publicToken, publicToken))
     .limit(1);
 
@@ -2577,10 +2585,9 @@ export async function getPublicAssetByToken(publicToken: string, size: ImageVari
     return null;
   }
 
-  const [outing] = await db.select().from(outings).where(eq(outings.id, photo.outingId)).limit(1);
-  if (outing?.mode === "gallery") {
-    const [batch] = await db.select().from(submissionBatches).where(eq(submissionBatches.id, photo.submissionBatchId)).limit(1);
-    if (batch?.status !== "active" || photo.reviewStatus !== "approved") return null;
+  const isGallery = photo.outingMode === "gallery";
+  if (isGallery && (photo.batchStatus !== "active" || photo.reviewStatus !== "approved")) {
+    return null;
   }
   // 축소본을 만들기 전의 사진은 예전 JPEG 공개본을 보낸다.
   const variant = await loadPhotoVariant(publicToken, size);
@@ -2590,6 +2597,6 @@ export async function getPublicAssetByToken(publicToken: string, size: ImageVari
     filename: `photo-${publicToken}.${variant ? "avif" : "jpg"}`,
     buffer: asset.buffer,
     contentType: asset.contentType ?? (variant ? "image/avif" : "image/jpeg"),
-    cacheControl: outing?.mode === "gallery" ? "private, max-age=300" : "public, max-age=3600, stale-while-revalidate=86400",
+    cacheControl: isGallery ? "private, max-age=300" : "public, max-age=3600, stale-while-revalidate=86400",
   };
 }
