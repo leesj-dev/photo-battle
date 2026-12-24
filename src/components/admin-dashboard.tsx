@@ -1,4 +1,4 @@
-/* eslint-disable @next/next/no-img-element */
+/* oxlint-disable nextjs/no-img-element */
 
 "use client";
 
@@ -210,7 +210,7 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
   const initialSavedActiveOutingId =
     view.settings.activeOutingId ?? view.activeOuting?.id ?? "";
   const [photos, setPhotos] = useState(() => view.photos);
-  const [activePhotoIndex, setActivePhotoIndex] = useState(0);
+  const [photoIndex, setActivePhotoIndex] = useState(0);
   const [activeOutingId, setActiveOutingId] = useState(
     initialSavedActiveOutingId,
   );
@@ -255,7 +255,8 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
     JSON.stringify(normalizeOutingForm(savedOutingForm));
   const hasActiveOutingChange = activeOutingId !== savedActiveOutingId;
   const hasPendingSettingsChange = hasOutingChanges || hasActiveOutingChange;
-  const activePhoto = photos[activePhotoIndex] ?? photos[0] ?? null;
+  const activePhotoIndex = Math.max(0, Math.min(photoIndex, photos.length - 1));
+  const activePhoto = photos[activePhotoIndex] ?? null;
   const previewPhotoMap = useMemo(
     () => new Map((preview?.photos ?? []).map((photo) => [photo.id, photo] as const)),
     [preview],
@@ -267,12 +268,6 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
         : null,
     [preview, view.activeOuting, view.outings],
   );
-
-  useEffect(() => {
-    setActivePhotoIndex((current) =>
-      photos.length === 0 ? 0 : Math.min(current, photos.length - 1),
-    );
-  }, [photos.length]);
 
   useEffect(() => {
     activePhotoIndexRef.current = activePhotoIndex;
@@ -622,12 +617,12 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
             현재 출사
           </h2>
           <div className="mt-6 grid gap-4">
-            <label className="grid gap-2">
+            <div className="grid gap-2">
               <Select
                 value={activeOutingId || ""}
                 onValueChange={switchOuting}
               >
-                <SelectTrigger>
+                <SelectTrigger aria-label="현재 출사">
                   <SelectValue placeholder="출사를 선택하세요" />
                 </SelectTrigger>
                 <SelectContent>
@@ -639,7 +634,7 @@ export function AdminDashboard({ view }: { view: AdminDashboardView }) {
                   <SelectItem value="__new__">새 출사 만들기</SelectItem>
                 </SelectContent>
               </Select>
-            </label>
+            </div>
             {view.activeOuting ? (
               <div className="rounded-[22px] border border-white/8 bg-black/30 px-4 py-4 text-sm text-white/68">
                 <p className="font-medium text-white">{view.activeOuting.title}</p>

@@ -1,4 +1,4 @@
-/* eslint-disable @next/next/no-img-element */
+/* oxlint-disable nextjs/no-img-element */
 
 "use client";
 
@@ -66,7 +66,7 @@ export function VoteExperience({ view }: { view: VoteView }) {
   const [ballotMessage, setBallotMessage] = useState<string | null>(null);
   const [isLoadingBallot, setIsLoadingBallot] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [activeQuizIndex, setActiveQuizIndex] = useState(0);
+  const [quizIndex, setActiveQuizIndex] = useState(0);
   const [selectedPhotoIds, setSelectedPhotoIds] = useState<string[]>([]);
   const [answers, setAnswers] = useState<
     Record<string, { mm: string; multiplier: number }>
@@ -98,8 +98,11 @@ export function VoteExperience({ view }: { view: VoteView }) {
     () => new Map(view.photos.map((photo) => [photo.id, photo])),
     [view.photos],
   );
-  const activeQuestion =
-    view.quizQuestions[activeQuizIndex] ?? view.quizQuestions[0] ?? null;
+  const activeQuizIndex = Math.max(
+    0,
+    Math.min(quizIndex, view.quizQuestions.length - 1),
+  );
+  const activeQuestion = view.quizQuestions[activeQuizIndex] ?? null;
   const activeQuizPhoto = activeQuestion
     ? quizPhotoMap.get(activeQuestion.photoId) ?? null
     : null;
@@ -127,11 +130,6 @@ export function VoteExperience({ view }: { view: VoteView }) {
 
   useEffect(() => {
     if (!confirmedIdentity) {
-      setBallotPhotos([]);
-      setBallotMessage(null);
-      setSelectedPhotoIds([]);
-      setSubmittedSnapshot(null);
-      setActiveIndex(0);
       return;
     }
 
@@ -238,37 +236,8 @@ export function VoteExperience({ view }: { view: VoteView }) {
   }, [confirmedIdentity, view.outing?.id, view.photos]);
 
   useEffect(() => {
-    if (!confirmedIdentity) {
-      return;
-    }
-
-    if (
-      confirmedIdentity.studentId !== normalizedIdentity.studentId ||
-      confirmedIdentity.name !== normalizedIdentity.name
-    ) {
-      setConfirmedIdentity(null);
-      setBallotPhotos([]);
-      setBallotMessage("입력 내용이 변경되었습니다. 완료를 다시 눌러 주세요.");
-      setSelectedPhotoIds([]);
-      setSubmittedSnapshot(null);
-      setActiveIndex(0);
-      setMessage(null);
-    }
-  }, [confirmedIdentity, normalizedIdentity.name, normalizedIdentity.studentId]);
-
-  useEffect(() => {
     activeIndexRef.current = activeIndex;
   }, [activeIndex]);
-
-  useEffect(() => {
-    setActiveQuizIndex((current) => {
-      if (view.quizQuestions.length === 0) {
-        return 0;
-      }
-
-      return Math.min(current, view.quizQuestions.length - 1);
-    });
-  }, [view.quizQuestions.length]);
 
   useEffect(() => {
     function handleWindowKeyDown(event: KeyboardEvent) {
@@ -475,6 +444,29 @@ export function VoteExperience({ view }: { view: VoteView }) {
     });
   }
 
+  function resetBallotOnIdentityChange(nextStudentId: string, nextName: string) {
+    if (!confirmedIdentity) {
+      return;
+    }
+
+    const next = normalizeIdentityFields(nextStudentId, nextName);
+    if (
+      next.studentId === confirmedIdentity.studentId &&
+      next.name === confirmedIdentity.name
+    ) {
+      return;
+    }
+
+    setConfirmedIdentity(null);
+    setBallotPhotos([]);
+    setBallotMessage("입력 내용이 변경되었습니다. 완료를 다시 눌러 주세요.");
+    setIsLoadingBallot(false);
+    setSelectedPhotoIds([]);
+    setSubmittedSnapshot(null);
+    setActiveIndex(0);
+    setMessage(null);
+  }
+
   function confirmIdentity() {
     if (!identityReady) {
       setBallotMessage(strictIdentityError);
@@ -505,9 +497,11 @@ export function VoteExperience({ view }: { view: VoteView }) {
         <div className="mt-8 grid gap-4 md:max-w-3xs">
           <Input
             value={studentId}
-            onChange={(event) =>
-              setStudentId(normalizeStudentIdInput(event.target.value))
-            }
+            onChange={(event) => {
+              const nextStudentId = normalizeStudentIdInput(event.target.value);
+              setStudentId(nextStudentId);
+              resetBallotOnIdentityChange(nextStudentId, name);
+            }}
             placeholder="학번"
             inputMode="numeric"
             maxLength={8}
@@ -515,7 +509,10 @@ export function VoteExperience({ view }: { view: VoteView }) {
           />
           <Input
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              setName(event.target.value);
+              resetBallotOnIdentityChange(studentId, event.target.value);
+            }}
             placeholder="이름"
             disabled={isSubmittedView}
           />

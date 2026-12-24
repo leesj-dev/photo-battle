@@ -1,4 +1,4 @@
-/* eslint-disable @next/next/no-img-element */
+/* oxlint-disable nextjs/no-img-element */
 
 import { PhotoGallery } from "@/components/photo-gallery";
 import { formatAverageQuizError } from "@/lib/quiz";
@@ -186,7 +186,9 @@ export function ResultsBoard({ view }: { view: ResultsView }) {
             <table className="min-w-full border-collapse text-left text-sm text-white">
               <thead>
                 <tr className="border-b border-white/10">
-                  <th className="w-40 px-4 py-4 text-white/60"></th>
+                  <th className="w-40 px-4 py-4">
+                    <span className="sr-only">순위</span>
+                  </th>
                   {view.quizQuestions.map((question) => {
                     const photo = quizPhotoById.get(question.photoId);
                     return (
@@ -223,7 +225,7 @@ export function ResultsBoard({ view }: { view: ResultsView }) {
                   <tr key={award.slot} className="border-b border-white/10 last:border-b-0">
                     <th className="px-4 py-4 align-top">
                       <p className="mt-1 flex items-center gap-1.5 text-xl font-semibold text-white">
-                        <span>{medalForRank(index)}</span>
+                        {medalForRank(index)}
                         <span>{award.winnerName}</span>
                       </p>
                     </th>
