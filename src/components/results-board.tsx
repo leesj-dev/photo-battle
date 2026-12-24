@@ -3,10 +3,24 @@
 import { PhotoGallery } from "@/components/photo-gallery";
 import { formatAverageQuizError } from "@/lib/quiz";
 import { imageVariantSrc, imageVariantSrcSet } from "@/lib/image-variants";
-import type { QuizRankingResult, ResultsParticipant, ResultsView } from "@/lib/types";
+import type { GalleryPhoto, QuizRankingResult, ResultPhoto, ResultsParticipant, ResultsView } from "@/lib/types";
 
 const RESULTS_IMAGE_BACKGROUND =
   "bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.08),transparent_40%),linear-gradient(135deg,#080808,#1a1a1a)]";
+
+/** PhotoGallery는 클라이언트 컴포넌트라서 넘긴 값이 브라우저로 전송된다. 학번은 빼고 넘긴다. */
+function toGalleryPhoto(photo: ResultPhoto): GalleryPhoto {
+  return {
+    id: photo.id,
+    publicToken: photo.publicToken,
+    imageSrc: photo.imageSrc,
+    title: photo.title,
+    statement: photo.statement,
+    accent: photo.accent,
+    focalLabel: photo.focalLabel,
+    photographerName: photo.photographerName,
+  };
+}
 
 function formatQuizGuess(value: number | null) {
   return value === null ? "-" : `${Math.round(value)}mm`;
@@ -95,7 +109,7 @@ export function ResultsBoard({ view }: { view: ResultsView }) {
   const quizPhotoById = new Map(view.quizPhotos.map((photo) => [photo.id, photo] as const));
 
   return (
-    <div className="grid gap-10">
+    <div className="grid grid-cols-1 gap-10">
       <section className="min-w-0 border border-white/10 bg-white/3 p-5 sm:p-8">
         <div className="border-b border-white/10 pb-6">
           <h2 className="text-3xl font-semibold text-white">1. 참여 현황</h2>
@@ -240,7 +254,7 @@ export function ResultsBoard({ view }: { view: ResultsView }) {
       </section>
 
       <PhotoGallery
-        photos={view.photos}
+        photos={view.photos.map(toGalleryPhoto)}
         title="4. 전체 사진"
       />
     </div>

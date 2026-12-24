@@ -1,14 +1,26 @@
+import { OutingNav } from "@/components/outing-nav";
 import { PhotoGallery } from "@/components/photo-gallery";
 import { PhaseAccessNote } from "@/components/phase-access-note";
 import { ResultsBoard } from "@/components/results-board";
 import { SubmissionForm } from "@/components/submission-form";
 import { VoteExperience } from "@/components/vote-experience";
-import { getGalleryPhotos, getLandingView, getResultsView, getVoteView } from "@/lib/data";
+import { getGalleryPhotos, getLandingView, getOutingLinks, getResultsView, getVoteView } from "@/lib/data";
 import { getPhaseAccessInfo } from "@/lib/phase-access";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
+  const [links, content] = await Promise.all([getOutingLinks(), renderActiveOuting()]);
+
+  return (
+    <>
+      <OutingNav links={links} currentSlug={links.active?.slug ?? null} />
+      {content}
+    </>
+  );
+}
+
+async function renderActiveOuting() {
   const view = await getLandingView();
 
   if (view.outing?.mode === "gallery") {

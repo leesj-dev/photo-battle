@@ -2,7 +2,8 @@ import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { cache } from "react";
 import {
   DEFAULT_NOTICES,
   DEFAULT_PHASE,
@@ -29,6 +30,7 @@ import { getOptionalServerEnv, hasRuntimeBackend, missingBackendKeys } from "@/l
 import { extractPhotoMetadata } from "@/lib/exif";
 import { DEFAULT_IMAGE_VARIANT_SIZE, type ImageVariantSize } from "@/lib/image-variants";
 import { createOpaqueToken, hashToken, normalizeIdentity } from "@/lib/identity";
+import { selectPastOutings } from "@/lib/past-outings";
 import {
   deletePhotoVariants,
   ensurePhotoVariants,
@@ -55,9 +57,11 @@ import type {
   AdminDashboardView,
   EventPhase,
   LandingView,
+  OutingLinks,
   OutingSchedule,
   OutingMode,
   OutingSummary,
+  PastOutingView,
   PublishedResultsPayload,
   PublicPhoto,
   GalleryPhoto,
@@ -1181,7 +1185,10 @@ async function prepareResultsPayload(outingId: string) {
     voteSessionRows.map(({ person }) => toResultsParticipant(person)),
   );
   const photoSubmitters = uniqueResultsParticipants(
-    approvedRows.map(({ person }) => toResultsParticipant(person)),
+    // 투표와 순위는 발표한 대로 두되, 제출을 취소한 사람과 사진은 목록에서 뺀다.
+    approvedRows
+      .filter(({ batch }) => batch.status === "active")
+      .map(({ person }) => toResultsParticipant(person)),
   );
 
   const voteCounts = new Map<string, number>();
@@ -1269,6 +1276,11 @@ async function prepareResultsPayload(outingId: string) {
   const quizPhotos = await buildResultPhotosFromRows(
     sortResultRowsForDisplay([...approvedRows, ...extraQuizRows]),
   );
+  const cancelledPhotoIds = new Set(
+    approvedRows
+      .filter(({ batch }) => batch.status !== "active")
+      .map(({ photo }) => photo.id),
+  );
   const photoMap = new Map(resultPhotos.map((photo) => [photo.id, photo]));
   const quizQuestionsForResults = questionRows.map((question) => ({
     id: question.id,
@@ -1332,7 +1344,7 @@ async function prepareResultsPayload(outingId: string) {
     },
     voters,
     photoSubmitters,
-    photos: resultPhotos,
+    photos: resultPhotos.filter((photo) => !cancelledPhotoIds.has(photo.id)),
     quizPhotos,
     quizQuestions: quizQuestionsForResults,
     voteBallots,
@@ -1422,13 +1434,17 @@ export async function getGalleryPhotos(): Promise<GalleryPhoto[]> {
   if (!hasRuntimeBackend()) return [];
   const { activeOuting } = await ensureSettings();
   if (!activeOuting || activeOuting.mode !== "gallery") return [];
+  return loadGalleryPhotos(activeOuting.id);
+}
+
+async function loadGalleryPhotos(outingId: string): Promise<GalleryPhoto[]> {
   const rows = await getDb().select({
     id: photos.id, publicToken: photos.publicToken, publicPath: photos.publicPath,
     focalLength35: photos.focalLength35, name: people.name,
   }).from(photos)
     .innerJoin(submissionBatches, eq(photos.submissionBatchId, submissionBatches.id))
     .innerJoin(people, eq(submissionBatches.personId, people.id))
-    .where(and(eq(photos.outingId, activeOuting.id), eq(submissionBatches.status, "active"), eq(photos.reviewStatus, "approved")))
+    .where(and(eq(photos.outingId, outingId), eq(submissionBatches.status, "active"), eq(photos.reviewStatus, "approved")))
     .orderBy(desc(photos.createdAt), asc(photos.id));
   const visibleRows = rows.filter((row) => row.publicPath);
   return (await buildPublicPhotosFromRows(visibleRows)).map((photo, index) => ({ ...photo, title: `${visibleRows[index].name}의 출사 사진`, photographerName: visibleRows[index].name }));
@@ -1575,7 +1591,6 @@ export async function getResultsView(): Promise<ResultsView> {
   }
 
   try {
-    const db = getDb();
     const { activeOuting } = await ensureSettings();
 
     if (!activeOuting) {
@@ -1587,40 +1602,105 @@ export async function getResultsView(): Promise<ResultsView> {
       };
     }
 
-    const outingSummary = toOutingSummary(activeOuting);
-    const [published] = await db
-      .select()
-      .from(publishedResults)
-      .where(eq(publishedResults.outingId, activeOuting.id))
-      .orderBy(desc(publishedResults.publishedAt))
-      .limit(1);
-    const shouldShowPublished =
-      Boolean(published) && outingSummary.resolvedPhase === "results";
-    const payload = shouldShowPublished
-      ? await prepareResultsPayload(activeOuting.id)
-      : null;
-
-    return {
-      configured: true,
-      published: shouldShowPublished,
-      currentPhase: outingSummary.resolvedPhase,
-      outing: outingSummary,
-      phaseLabel: PHASE_LABELS[outingSummary.resolvedPhase],
-      summary: payload?.summary ?? mockResults([]).summary,
-      voters: payload?.voters ?? [],
-      photoSubmitters: payload?.photoSubmitters ?? [],
-      photos: payload?.photos ?? [],
-      quizPhotos: payload?.quizPhotos ?? [],
-      quizQuestions: payload?.quizQuestions ?? [],
-      quizRanking: payload?.quizRanking ?? [],
-      awards: payload?.awards ?? [],
-      issues: [],
-    };
+    return await loadResultsView(activeOuting);
   } catch (error) {
     return mockResults([
       error instanceof Error ? error.message : "결과를 불러오지 못했습니다.",
     ]);
   }
+}
+
+async function loadResultsView(outing: OutingRow): Promise<ResultsView> {
+  const db = getDb();
+  const outingSummary = toOutingSummary(outing);
+  const [published] = await db
+    .select()
+    .from(publishedResults)
+    .where(eq(publishedResults.outingId, outing.id))
+    .orderBy(desc(publishedResults.publishedAt))
+    .limit(1);
+  const shouldShowPublished =
+    Boolean(published) && outingSummary.resolvedPhase === "results";
+  const payload = shouldShowPublished
+    ? await prepareResultsPayload(outing.id)
+    : null;
+
+  return {
+    configured: true,
+    published: shouldShowPublished,
+    currentPhase: outingSummary.resolvedPhase,
+    outing: outingSummary,
+    phaseLabel: PHASE_LABELS[outingSummary.resolvedPhase],
+    summary: payload?.summary ?? mockResults([]).summary,
+    voters: payload?.voters ?? [],
+    photoSubmitters: payload?.photoSubmitters ?? [],
+    photos: payload?.photos ?? [],
+    quizPhotos: payload?.quizPhotos ?? [],
+    quizQuestions: payload?.quizQuestions ?? [],
+    quizRanking: payload?.quizRanking ?? [],
+    awards: payload?.awards ?? [],
+    issues: [],
+  };
+}
+
+/** 활성 출사가 아니면서 학생에게 이미 공개된 출사만 고른다. 발표하지 않은 경연형은 제외한다. */
+const loadPastOutings = cache(async () => {
+  const { activeOuting, outings: outingRows } = await ensureSettings();
+  const db = getDb();
+  const [photoRows, publishedRows] = await Promise.all([
+    db
+      .selectDistinct({ outingId: photos.outingId })
+      .from(photos)
+      .innerJoin(submissionBatches, eq(photos.submissionBatchId, submissionBatches.id))
+      .where(
+        and(
+          eq(photos.reviewStatus, "approved"),
+          eq(submissionBatches.status, "active"),
+          isNotNull(photos.publicPath),
+        ),
+      ),
+    db.selectDistinct({ outingId: publishedResults.outingId }).from(publishedResults),
+  ]);
+
+  return {
+    activeOuting,
+    past: selectPastOutings(
+      outingRows.map((row) => ({ row, ...toOutingSummary(row) })),
+      activeOuting?.id ?? null,
+      new Set(photoRows.map((row) => row.outingId)),
+      new Set(publishedRows.map((row) => row.outingId)),
+    ),
+  };
+});
+
+export async function getOutingLinks(): Promise<OutingLinks> {
+  if (!hasRuntimeBackend()) return { active: null, past: [] };
+
+  try {
+    const { activeOuting, past } = await loadPastOutings();
+    return {
+      active: activeOuting ? { slug: activeOuting.slug, title: activeOuting.title } : null,
+      past: past.map(({ slug, title }) => ({ slug, title })),
+    };
+  } catch (error) {
+    // 지난 출사 목록을 읽지 못해도 현재 출사 화면은 보여준다.
+    console.error("지난 출사 목록을 불러오지 못했습니다.", error);
+    return { active: null, past: [] };
+  }
+}
+
+export async function getPastOutingView(slug: string): Promise<PastOutingView | null> {
+  if (!hasRuntimeBackend()) return null;
+
+  const { activeOuting, past } = await loadPastOutings();
+  if (activeOuting?.slug === slug) return { kind: "active" };
+
+  const outing = past.find((entry) => entry.slug === slug);
+  if (!outing) return null;
+
+  return outing.mode === "gallery"
+    ? { kind: "gallery", title: outing.title, photos: await loadGalleryPhotos(outing.id) }
+    : { kind: "results", title: outing.title, results: await loadResultsView(outing.row) };
 }
 
 export async function getAdminDashboardView(

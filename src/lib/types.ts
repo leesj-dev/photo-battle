@@ -179,6 +179,21 @@ export interface ResultsView {
   issues: string[];
 }
 
+export interface OutingLink {
+  slug: string;
+  title: string;
+}
+
+export interface OutingLinks {
+  active: OutingLink | null;
+  past: OutingLink[];
+}
+
+export type PastOutingView =
+  | { kind: "active" }
+  | { kind: "gallery"; title: string; photos: GalleryPhoto[] }
+  | { kind: "results"; title: string; results: ResultsView };
+
 export interface AdminPhotoEntry {
   id: string;
   studentId: string;
