@@ -23,7 +23,10 @@ export async function POST(request: Request) {
       return jsonError("비밀번호가 올바르지 않습니다.", 401);
     }
 
-    await createAdminSession();
+    if (!(await createAdminSession())) {
+      return jsonError("APP_SECRET이 설정되지 않았습니다.", 500);
+    }
+
     return Response.json({ ok: true });
   } catch (error) {
     if (error instanceof z.ZodError) {

@@ -1,5 +1,7 @@
 import "server-only";
 
+import { resolveAppSecret } from "@/lib/admin-token";
+
 export function getOptionalServerEnv() {
   return {
     databaseUrl: process.env.DATABASE_URL,
@@ -10,7 +12,7 @@ export function getOptionalServerEnv() {
     uploadBucket: process.env.R2_UPLOAD_BUCKET ?? "photo-originals",
     publicBucket: process.env.R2_PUBLIC_BUCKET ?? "photo-public",
     adminPassword: process.env.ADMIN_PASSWORD,
-    appSecret: process.env.APP_SECRET ?? "photo-battle-dev-secret",
+    appSecret: resolveAppSecret(process.env.APP_SECRET, process.env.NODE_ENV),
   };
 }
 
